@@ -34,6 +34,7 @@ from app.schemas.chat import (
     TokenData,
 )
 from app.schemas.search import RetrievedChunk
+from app.services.answer_cache import AnswerCache, AnswerLookup
 from app.services.search_service import SearchService
 from app.services.user_web_profile_service import (
     NOT_FOUND_TEXT as PERSONAL_PROFILE_NOT_FOUND_TEXT,
@@ -63,6 +64,16 @@ def title_from_question(question: str) -> str:
     return text[: AUTO_TITLE_LENGTH - 1].rstrip() + "…"
 
 
+def _sources_event(sources: list[RetrievedChunk]) -> ServerSentEvent:
+    return ServerSentEvent(
+        event="sources",
+        data=[
+            SourceRead(number=number, **chunk.model_dump())
+            for number, chunk in enumerate(sources, start=1)
+        ],
+    )
+
+
 class ChatService:
     def __init__(
         self,
@@ -72,6 +83,7 @@ class ChatService:
         web: WebSearchService,
         profiles: WebProfiles,
         session_factory: async_sessionmaker[AsyncSession] = AsyncSessionLocal,
+        answer_cache: AnswerCache | None = None,
     ) -> None:
         self.session = session
         self.conversations = ConversationRepository(session)
@@ -84,6 +96,8 @@ class ChatService:
         self.profiles = profiles
         # ответ сохраняется в собственной короткой сессии (см. _save_answer)
         self.session_factory = session_factory
+        # None: кэш ответов выключен, каждый вопрос идёт к модели
+        self.answer_cache = answer_cache
 
     async def prepare(
         self, owner_id: UUID, conversation_id: UUID, payload: MessageCreate
@@ -129,6 +143,31 @@ class ChatService:
             for message in history
         ]
 
+    async def lookup_answer(
+        self, owner_id: UUID, payload: MessageCreate, history: list[ChatMessage]
+    ) -> AnswerLookup:
+        """Есть ли готовый ответ на этот вопрос. Вызывается до потока: пока сессия БД жива.
+
+        Кэшу подлежит только первый вопрос диалога. Уточнение («а как с yield?»)
+        значит разное в зависимости от переписки, и ответ на тот же текст в другом
+        диалоге был бы чужим. Первым вопросом считается тот, у которого нет истории.
+        """
+        cache = self.answer_cache
+        if cache is None or history:
+            return AnswerLookup()
+        if payload.web_search:
+            profile = await self._resolve_web_profile(owner_id, payload)
+            key = cache.web_key(profile, payload.question)
+        else:
+            library = await self.documents.library_fingerprint(owner_id)
+            if library is None:
+                # готовых документов нет: ответом будет отказ, а его не кэшируем
+                return AnswerLookup()
+            key = cache.docs_key(
+                owner_id, library, payload.document_ids, payload.question
+            )
+        return AnswerLookup(key=key, hit=await cache.get(key))
+
     async def _resolve_web_profile(
         self, owner_id: UUID, payload: MessageCreate
     ) -> WebProfile:
@@ -157,11 +196,16 @@ class ChatService:
         conversation_id: UUID,
         payload: MessageCreate,
         history: list[ChatMessage],
+        lookup: AnswerLookup | None = None,
     ) -> AsyncIterator[ServerSentEvent]:
         """Поток событий: sources -> token... -> done (или error).
 
         В режиме поиска по интернету вокруг них идут события status: «searching»
         до поиска (он занимает секунды) и «answering» перед ответом модели.
+
+        Если в lookup нашёлся готовый ответ, поиск и модель не нужны: приходят те
+        же sources, один token с целым ответом и done (событий status нет). Ответ
+        всё равно сохраняется в диалог пользователя, как настоящий.
 
         Любой сбой внутри превращается в событие error: исключение из потока
         клиент не увидит, соединение просто оборвётся. Отмена (клиент ушёл)
@@ -169,6 +213,20 @@ class ChatService:
         неполный ответ не сохраняется.
         """
         try:
+            if lookup is not None and lookup.hit is not None:
+                cached = lookup.hit
+                await self.session.close()
+                yield _sources_event(cached.sources)
+                yield ServerSentEvent(event="token", data=TokenData(text=cached.answer))
+                message_id = await self._save_answer(
+                    conversation_id, cached.answer, cached.sources, cached.citations
+                )
+                yield ServerSentEvent(
+                    event="done",
+                    data=DoneData(message_id=message_id, citations=cached.citations),
+                )
+                return
+
             if payload.web_search:
                 yield ServerSentEvent(
                     event="status",
@@ -189,13 +247,7 @@ class ChatService:
             # Дальше мы только ждём LLM, поэтому отдаём соединение обратно
             await self.session.close()
 
-            yield ServerSentEvent(
-                event="sources",
-                data=[
-                    SourceRead(number=number, **chunk.model_dump())
-                    for number, chunk in enumerate(sources, start=1)
-                ],
-            )
+            yield _sources_event(sources)
 
             parts: list[str] = []
             if sources:
@@ -227,6 +279,9 @@ class ChatService:
             message_id = await self._save_answer(
                 conversation_id, answer, sources, numbers
             )
+            if self.answer_cache is not None and lookup is not None and lookup.key:
+                # до done: клиент мог уйти сразу после него, и запись бы не состоялась
+                await self.answer_cache.remember(lookup.key, answer, sources, numbers)
             yield ServerSentEvent(
                 event="done", data=DoneData(message_id=message_id, citations=numbers)
             )

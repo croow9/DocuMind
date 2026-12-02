@@ -2,10 +2,11 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.api.deps import (
+    CacheDep,
     ChatClientDep,
     EmbedderDep,
     SessionDep,
@@ -21,6 +22,7 @@ from app.schemas.chat import (
     ConversationRead,
     MessageCreate,
 )
+from app.services.answer_cache import AnswerLookup, build_answer_cache
 from app.services.chat_service import ChatService
 from app.services.conversation_service import ConversationService
 from app.services.search_service import SearchService
@@ -72,8 +74,16 @@ def get_chat_service(
     chat: ChatClientDep,
     web: WebSearchDep,
     profiles: WebProfilesDep,
+    cache: CacheDep,
 ) -> ChatService:
-    return ChatService(db, SearchService(db, embedder), chat, web, profiles)
+    return ChatService(
+        db,
+        SearchService(db, embedder),
+        chat,
+        web,
+        profiles,
+        answer_cache=build_answer_cache(cache),
+    )
 
 
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
@@ -99,6 +109,27 @@ async def prepare_message(
 HistoryDep = Annotated[list[ChatMessage], Depends(prepare_message)]
 
 
+async def lookup_cached_answer(
+    response: Response,
+    payload: MessageCreate,
+    user: UserDep,
+    history: HistoryDep,
+    service: ChatServiceDep,
+) -> AnswerLookup:
+    """Ищет готовый ответ и сообщает исход заголовком X-Cache.
+
+    Это зависимость, а не код внутри потока: заголовки уходят вместе со статусом, а
+    он отправляется до первого события. Идёт после prepare_message, поэтому чужой
+    диалог или документ уже дал 404, а вопрос сохранён и сосчитан ограничителем.
+    """
+    lookup = await service.lookup_answer(user.id, payload, history)
+    response.headers["X-Cache"] = lookup.status
+    return lookup
+
+
+LookupDep = Annotated[AnswerLookup, Depends(lookup_cached_answer)]
+
+
 @router.post(
     "/{conversation_id}/messages",
     response_class=EventSourceResponse,
@@ -110,6 +141,7 @@ async def send_message(
     user: UserDep,
     service: ChatServiceDep,
     history: HistoryDep,
+    lookup: LookupDep,
 ) -> AsyncIterator[ServerSentEvent]:
     """События потока: `sources` (источники), `token` (кусочки ответа),
     затем `done` (id сообщения и номера использованных источников) или `error`.
@@ -129,6 +161,16 @@ async def send_message(
     `RATE_LIMIT_*`): по своим документам и по интернету считается отдельно, второе
     строже и ещё с дневным потолком. Сверх лимита приходит обычный 429 с заголовком
     `Retry-After` (секунды до конца окна), а не поток; вопрос при этом не сохраняется.
+
+    Ответ на первый вопрос диалога кэшируется (`ANSWER_CACHE_TTL_SECONDS`), если он
+    опирается на источники. Заголовок `X-Cache`: `HIT` (ответ взят из кэша: приходят
+    те же `sources`, один `token` с целым текстом и `done`, без событий `status`),
+    `MISS` (ответ получен заново) или `BYPASS` (вопрос кэшу не подлежит: уточнение
+    в уже начатом диалоге, нет готовых документов, кэш выключен). Ответ по своим
+    документам виден только владельцу и сбрасывается, когда его документы меняются.
+    Из кэша ответ тоже сохраняется в диалог, а лимит частоты считается как обычно.
     """
-    async for event in service.answer(user.id, conversation_id, payload, history):
+    async for event in service.answer(
+        user.id, conversation_id, payload, history, lookup
+    ):
         yield event

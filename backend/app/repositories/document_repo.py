@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import DocumentORM
+from app.models.document import DocumentStatus
 
 
 class DocumentRepository:
@@ -47,6 +48,25 @@ class DocumentRepository:
             .where(DocumentORM.owner_id == owner_id)
         )
         return result.scalar_one()
+
+    async def library_fingerprint(self, owner_id: UUID) -> str | None:
+        """Отпечаток готовых документов владельца; None, если ни одного нет.
+
+        Меняется, когда документ добавили, удалили, переиндексировали или он
+        перестал быть готовым. Нужны оба числа: удаление старого документа меняет
+        количество, но не время, а добавление после удаления сохраняет количество,
+        но сдвигает время. Ровно те документы и видит поиск (он берёт только готовые).
+        """
+        result = await self.session.execute(
+            select(func.count(), func.max(DocumentORM.updated_at)).where(
+                DocumentORM.owner_id == owner_id,
+                DocumentORM.status == DocumentStatus.READY,
+            )
+        )
+        count, latest = result.one()
+        if not count:
+            return None
+        return f"{count}:{latest.isoformat()}"
 
     async def get_owned_ids(
         self, document_ids: Sequence[UUID], owner_id: UUID

@@ -76,3 +76,24 @@ def test_upload_ceilings_can_be_overridden_from_the_environment(
     settings = make_settings()
 
     assert (settings.max_upload_bytes, settings.max_documents_per_user) == (1000, 5)
+
+
+def test_the_answer_cache_lives_an_hour_by_default() -> None:
+    assert make_settings().answer_cache_ttl_seconds == 3600
+
+
+def test_the_answer_cache_can_be_switched_off_with_zero() -> None:
+    assert make_settings(answer_cache_ttl_seconds=0).answer_cache_ttl_seconds == 0
+
+
+def test_a_negative_answer_cache_lifetime_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        make_settings(answer_cache_ttl_seconds=-1)
+
+
+def test_the_answer_cache_lifetime_can_be_set_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANSWER_CACHE_TTL_SECONDS", "90")
+
+    assert make_settings().answer_cache_ttl_seconds == 90

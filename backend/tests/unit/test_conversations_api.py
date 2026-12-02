@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -10,10 +11,13 @@ from app.api.deps import get_cache, get_current_user, get_web_profiles
 from app.api.rate_limit import CHAT_PER_MINUTE, WEB_PER_DAY, WEB_PER_MINUTE
 from app.api.v1.conversations import get_chat_service
 from app.core.cache import InMemoryCache
+from app.core.config import settings
 from app.main import app
 from app.rag.llm import FakeChat
 from app.rag.prompt import NO_WEB_ANSWER_TEXT
 from app.rag.web_profiles import WebProfile, WebProfiles
+from app.schemas.search import RetrievedChunk
+from app.services.answer_cache import AnswerCache
 from app.services.chat_service import ChatService
 
 MESSAGE_ID = uuid4()
@@ -319,3 +323,173 @@ def test_limit_does_not_hide_a_missing_conversation_from_other_users(
     client = client_for(make_service(conversation_exists=False))
 
     assert ask(client).status_code == 404
+
+
+# --- кэш ответов и заголовок X-Cache
+
+
+def make_cached_service() -> ChatService:
+    """Сервис с настоящим кэшем ответов в памяти и одним найденным источником."""
+    service = make_service(conversation_exists=True)
+    service.answer_cache = AnswerCache(InMemoryCache(), 3600)
+    service.documents = AsyncMock()
+    service.documents.library_fingerprint.return_value = "1:2026-01-01T10:00:00+00:00"
+    service.search.search.return_value = [
+        RetrievedChunk(
+            chunk_id=uuid4(),
+            document_id=uuid4(),
+            document_title="Руководство",
+            heading_path=None,
+            content="текст источника",
+        )
+    ]
+    return service
+
+
+def test_a_repeated_first_question_is_a_miss_then_a_hit(client_for) -> None:  # type: ignore[no-untyped-def]
+    service = make_cached_service()
+    client = client_for(service)
+
+    first = ask(client)
+    second = ask(client)
+
+    assert first.headers["x-cache"] == "MISS"
+    assert second.headers["x-cache"] == "HIT"
+    assert service.search.search.await_count == 1  # второй раз поиск не нужен
+
+
+def parse_stream(text: str) -> dict[str, object]:
+    """Поток SSE как «источники, склеенный текст, итог»: число кусков текста не важно."""
+    events: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        if line.startswith("event: "):
+            events.append((line.removeprefix("event: "), ""))
+        elif line.startswith("data: ") and events:
+            events[-1] = (events[-1][0], line.removeprefix("data: "))
+    by_name = dict(events)
+    tokens = [json.loads(data)["text"] for name, data in events if name == "token"]
+    return {
+        "sources": by_name["sources"],
+        "text": "".join(tokens),
+        "done": by_name["done"],
+        "names": [name for name, _ in events if name != "token"],
+    }
+
+
+def test_a_hit_streams_the_same_answer_as_the_miss(client_for) -> None:  # type: ignore[no-untyped-def]
+    client = client_for(make_cached_service())
+
+    first, second = ask(client), ask(client)
+
+    assert second.status_code == 200
+    assert second.headers["content-type"].startswith("text/event-stream")
+    # живой ответ приходит кусками, из кэша целым: сравниваем то, что видит читатель
+    assert parse_stream(first.text) == parse_stream(second.text)
+    assert parse_stream(second.text)["text"] == "Ответ [1]."
+
+
+def test_the_header_is_set_on_the_event_stream_not_only_on_plain_answers(
+    client_for,
+) -> None:  # type: ignore[no-untyped-def]
+    # заголовки уходят до первого события потока: проверяем и на MISS, и на HIT
+    client = client_for(make_cached_service())
+
+    responses = [ask(client), ask(client)]
+
+    assert all(
+        r.headers["content-type"].startswith("text/event-stream") for r in responses
+    )
+    assert [r.headers["x-cache"] for r in responses] == ["MISS", "HIT"]
+
+
+def test_a_follow_up_question_bypasses_the_cache(client_for) -> None:  # type: ignore[no-untyped-def]
+    service = make_cached_service()
+    service.messages.last_messages.return_value = [
+        SimpleNamespace(
+            role=SimpleNamespace(value="user"), content="Что такое Depends?"
+        )
+    ]
+    client = client_for(service)
+
+    responses = [ask(client), ask(client)]
+
+    assert [r.headers["x-cache"] for r in responses] == ["BYPASS", "BYPASS"]
+    assert service.search.search.await_count == 2
+
+
+def test_with_the_cache_off_the_header_says_bypass(client_for) -> None:  # type: ignore[no-untyped-def]
+    client = client_for(make_service(conversation_exists=True))
+
+    assert ask(client).headers["x-cache"] == "BYPASS"
+
+
+def test_a_different_user_asking_the_same_question_is_a_miss(client_for) -> None:  # type: ignore[no-untyped-def]
+    service = make_cached_service()
+    client = client_for(service)
+    ask(client)
+    assert ask(client).headers["x-cache"] == "HIT"  # сам владелец ответ получает
+
+    # тот же текст вопроса, те же документы (отпечаток тот же), другой пользователь
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=uuid4())
+    other = ask(client)
+
+    assert other.headers["x-cache"] == "MISS"
+    assert service.search.search.await_count == 2
+
+
+def test_an_unknown_dialog_has_no_cache_header(client_for) -> None:  # type: ignore[no-untyped-def]
+    client = client_for(make_service(conversation_exists=False))
+
+    response = ask(client)
+
+    assert response.status_code == 404
+    assert "x-cache" not in response.headers
+
+
+def test_a_rate_limited_question_has_no_cache_header(client_for, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(CHAT_PER_MINUTE, "limit", 1)
+    client = client_for(make_cached_service())
+    ask(client)
+
+    response = ask(client)
+
+    assert response.status_code == 429
+    assert "x-cache" not in response.headers
+
+
+def test_a_hit_still_counts_against_the_rate_limit(client_for, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # иначе повтор одного вопроса в цикле обходил бы ограничение частоты
+    monkeypatch.setattr(CHAT_PER_MINUTE, "limit", 2)
+    client = client_for(make_cached_service())
+
+    codes = [ask(client).status_code for _ in range(3)]
+
+    assert codes == [200, 200, 429]
+
+
+# --- как сервис собирается в настоящем приложении (в тестах выше он подменён)
+
+
+def build_real_service(cache: InMemoryCache) -> ChatService:
+    return get_chat_service(
+        AsyncMock(), AsyncMock(), FakeChat(), AsyncMock(), PROFILES, cache
+    )
+
+
+def test_the_real_service_gets_the_answer_cache_over_the_shared_cache(
+    monkeypatch,
+) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(settings, "answer_cache_ttl_seconds", 120)
+    shared = InMemoryCache()
+
+    service = build_real_service(shared)
+
+    assert service.answer_cache is not None
+    assert service.answer_cache.cache is shared
+    assert service.answer_cache.ttl_seconds == 120
+
+
+def test_with_a_zero_lifetime_the_real_service_has_no_answer_cache(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(settings, "answer_cache_ttl_seconds", 0)
+
+    assert build_real_service(InMemoryCache()).answer_cache is None
