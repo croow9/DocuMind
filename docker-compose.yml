@@ -1,10 +1,24 @@
 services:
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    networks:
+      default:
+        ipv4_address: 172.28.0.250
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
   api:
     build: ./backend
     env_file: .env
     environment:
       # в .env адрес для запуска на хосте (localhost:9094), внутри docker-сети — kafka:9092
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # Доверяем заголовку адреса клиента, который выставляет только nginx.
+      FORWARDED_ALLOW_IPS: 172.28.0.250
     ports:
       - "8000:8000"
     volumes:
