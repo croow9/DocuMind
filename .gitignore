@@ -6,6 +6,7 @@ venv/
 
 # Env & IDE
 .env
+docker-compose.override.yml
 .idea/
 .vscode/
 

@@ -6,7 +6,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache import Cache
-from app.core.security import decode_access_token
+from app.core.security import access_token_identity
 from app.db.session import get_db
 from app.ingestion.embedder import EmbeddingClient
 from app.messaging.producer import KafkaProducerManager
@@ -26,7 +26,7 @@ async def get_current_user(
     db: SessionDep,
 ) -> UserORM:
     try:
-        user_id = decode_access_token(token)
+        user_id, token_version = access_token_identity(token)
     except jwt.InvalidTokenError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -40,6 +40,13 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Пользователь не найден",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if user.token_version != token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Сессия истекла. Войдите снова.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 

@@ -18,7 +18,18 @@ export function Composer({
   const ready = documents.filter((item) => item.status === 'ready')
   const hasDraft = Boolean(draft.trim())
   const scopeLabel = scope.mode === 'web' ? 'Веб-поиск'
+    : scope.mode === 'mixed' ? 'Документы и веб'
     : scope.ids.length ? `Выбрано: ${scope.ids.length}` : 'Все документы'
+
+  function chooseMode(mode: Scope['mode']) {
+    if (mode === scope.mode) return
+    const ids = scope.mode === 'web' ? [] : scope.ids
+    if (mode === 'documents') { onScope({ mode, ids }); return }
+    if (demo) { setOpen(false); onSignIn(); return }
+    const profile = scope.mode === 'documents' ? profiles.find((item) => item.is_default)?.name ?? '' : scope.profile
+    const personal = scope.mode !== 'documents' && scope.personal
+    onScope(mode === 'mixed' ? { mode, ids, profile, personal } : { mode, profile, personal })
+  }
 
   useEffect(() => {
     if (!open) return
@@ -45,7 +56,8 @@ export function Composer({
     <form className="composer" onSubmit={submit} aria-label="Задать вопрос">
       <textarea ref={input} rows={2} maxLength={2000} aria-label="Ваш вопрос" value={draft}
         onChange={(event) => onDraft(event.target.value)} onKeyDown={keyboard}
-        placeholder={scope.mode === 'web' ? 'Вопрос по веб-документации…' : 'Задайте вопрос по документам…'} />
+        placeholder={scope.mode === 'documents' ? 'Задайте вопрос по документам…'
+          : scope.mode === 'mixed' ? 'Вопрос по документам и интернету…' : 'Вопрос по веб-документации…'} />
       <div className="composer-tools">
         <button type="button" className="icon-button attach" aria-label="Загрузить документ" title="Загрузить документ"
           onClick={onUpload}><Paperclip size={19} /></button>
@@ -56,38 +68,37 @@ export function Composer({
         }}>
           <button ref={trigger} type="button" className="button scope-trigger" aria-expanded={open}
             aria-controls="search-scope" onClick={() => setOpen(!open)}>
-            {scope.mode === 'web' ? <Globe2 size={16} /> : <FileText size={16} />}
+            {scope.mode !== 'documents' ? <Globe2 size={16} /> : <FileText size={16} />}
             {scopeLabel}<ChevronDown size={14} />
           </button>
           {open && <div className="scope-menu" id="search-scope">
-            <div className="segmented" aria-label="Где искать">
+            <div className="segmented scope-modes" aria-label="Где искать">
               <button type="button" aria-pressed={scope.mode === 'documents'}
-                onClick={() => onScope(scope.mode === 'documents' ? scope : { mode: 'documents', ids: [] })}>Документы</button>
-              <button type="button" aria-pressed={scope.mode === 'web'} onClick={() => {
-                if (demo) { setOpen(false); onSignIn() }
-                else if (scope.mode !== 'web') onScope({ mode: 'web', profile: profiles.find((item) => item.is_default)?.name ?? '' })
-              }}>Веб-поиск</button>
+                onClick={() => chooseMode('documents')}>Документы</button>
+              <button type="button" aria-pressed={scope.mode === 'web'} onClick={() => chooseMode('web')}>Веб</button>
+              <button type="button" aria-pressed={scope.mode === 'mixed'} onClick={() => chooseMode('mixed')}>Документы и веб</button>
             </div>
-            {scope.mode === 'documents' ? <>
+            {scope.mode !== 'web' && <>
               <div className="scope-heading">
                 <strong>Область поиска</strong>
                 {scope.ids.length > 0 && <button className="text-button" type="button"
-                  onClick={() => onScope({ mode: 'documents', ids: [] })}>Сбросить</button>}
+                  onClick={() => onScope({ ...scope, ids: [] })}>Сбросить</button>}
               </div>
               {ready.length === 0 && <p className="muted small">Здесь появятся готовые к поиску документы.</p>}
               {ready.map((item) => <label className="check-row" key={item.id}>
                 <input type="checkbox" checked={scope.ids.includes(item.id)}
                   disabled={scope.ids.length >= 20 && !scope.ids.includes(item.id)}
                   onChange={() => onScope({
-                    mode: 'documents',
+                    ...scope,
                     ids: scope.ids.includes(item.id) ? scope.ids.filter((id) => id !== item.id) : [...scope.ids, item.id],
                   })} />
                 <span>{item.title}</span>
               </label>)}
-            </> : <label className="field scope-field">Список сайтов
+            </>}
+            {scope.mode !== 'documents' && <label className="field scope-field">Список сайтов
               <select value={`${scope.personal ? 'own' : 'preset'}:${scope.profile}`} onChange={(event) => {
                 const [kind, ...id] = event.target.value.split(':')
-                onScope({ mode: 'web', profile: id.join(':'), personal: kind === 'own' })
+                onScope({ ...scope, profile: id.join(':'), personal: kind === 'own' })
               }}>
                 {!profiles.length && <option value="preset:">По умолчанию</option>}
                 {profiles.map((item) => <option key={item.name} value={`preset:${item.name}`}>{item.title}</option>)}

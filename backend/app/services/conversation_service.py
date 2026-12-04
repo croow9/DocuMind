@@ -11,6 +11,7 @@ from app.schemas.chat import (
     CitationRead,
     ConversationCreate,
     ConversationDetail,
+    ConversationUpdate,
     MessageRead,
 )
 
@@ -30,10 +31,10 @@ class ConversationService:
         return conversation
 
     async def list_conversations(
-        self, owner_id: UUID, limit: int = 20, offset: int = 0
+        self, owner_id: UUID, limit: int = 20, offset: int = 0, query: str = ""
     ) -> Sequence[ConversationORM]:
         return await self.conversations.list_for_owner(
-            owner_id, limit=limit, offset=offset
+            owner_id, limit=limit, offset=offset, query=query
         )
 
     async def get(self, owner_id: UUID, conversation_id: UUID) -> ConversationORM:
@@ -65,6 +66,7 @@ class ConversationService:
         return ConversationDetail(
             id=conversation.id,
             title=conversation.title,
+            pinned=conversation.pinned,
             created_at=conversation.created_at,
             messages=[
                 MessageRead(
@@ -73,10 +75,23 @@ class ConversationService:
                     content=message.content,
                     created_at=message.created_at,
                     citations=by_message.get(message.id, []),
+                    search_scope=message.search_scope,
+                    reply_to=message.reply_to,
                 )
                 for message in messages
             ],
         )
+
+    async def update(
+        self, owner_id: UUID, conversation_id: UUID, changes: ConversationUpdate
+    ) -> ConversationORM:
+        conversation = await self.get(owner_id, conversation_id)
+        if changes.title is not None:
+            conversation.title = changes.title
+        if changes.pinned is not None:
+            conversation.pinned = changes.pinned
+        await self.session.commit()
+        return conversation
 
     async def delete(self, owner_id: UUID, conversation_id: UUID) -> None:
         conversation = await self.get(owner_id, conversation_id)

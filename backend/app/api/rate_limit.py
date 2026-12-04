@@ -89,7 +89,7 @@ async def limit_message_rate(
     if payload.web_search:
         await WEB_PER_MINUTE(user, cache)
         await WEB_PER_DAY(user, cache)
-    else:
+    if not payload.web_search or payload.include_documents:
         await CHAT_PER_MINUTE(user, cache)
 
 
@@ -107,6 +107,12 @@ LOGIN_PER_IP = RateLimit(
 )
 REGISTER_PER_HOUR = RateLimit(
     "register", settings.rate_limit_register_per_hour, HOUR, "регистрации"
+)
+PASSWORD_CHANGE_LIMIT = RateLimit(
+    "password-change",
+    settings.rate_limit_login_per_account,
+    LOGIN_WINDOW,
+    "смена пароля",
 )
 
 

@@ -1,11 +1,11 @@
 import {
-  BookOpen, Check, ChevronRight, CircleAlert, Clock3, ExternalLink, FileText, Files, Globe2, Library,
-  LogIn, LogOut, MessageSquare, PanelRightClose, Pencil, Plus, Quote, Trash2, Upload,
+  BookOpen, Check, ChevronRight, CircleAlert, Clock3, Ellipsis, ExternalLink, FileText, Files, Globe2, Library,
+  LogIn, MessageSquare, PanelRightClose, Pencil, Pin, PinOff, Plus, Quote, Search, Trash2, Upload,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Conversation, Document, OwnProfile, Profile, Session, Source } from './api'
 
-export type Page = 'chat' | 'library' | 'profiles'
+export type Page = 'chat' | 'library' | 'profiles' | 'account'
 export type Panel = 'documents' | 'sources'
 
 const navigation = [
@@ -14,46 +14,71 @@ const navigation = [
   { id: 'profiles', label: 'Веб-профили', icon: Globe2 },
 ] as const
 
-export function Sidebar({ page, history, activeId, session, loading, onPage, onNew, onOpen, onDelete, onAccount }: {
+export function Sidebar({ page, history, activeId, session, displayName, compact, loading, onPage, onNew, onOpen,
+  onDelete, onAccount, onSearch, onPin, onRename }: {
   page: Page; history: Conversation[]; activeId?: string; session: Session | null; loading: boolean
+  displayName?: string | null; compact: boolean
   onPage: (page: Page) => void; onNew: () => void; onOpen: (item: Conversation) => void
   onDelete: (item: Conversation) => void; onAccount: () => void
+  onSearch: () => void; onPin: (item: Conversation) => void; onRename: (item: Conversation) => void
 }) {
-  return <div className="sidebar-content">
+  const accountName = session ? displayName || session.email : 'Демо-библиотека'
+  const [menu, setMenu] = useState<string | null>(null)
+  return <div className={`sidebar-content${compact ? ' sidebar-compact' : ''}`}>
     <button className="brand" type="button" onClick={onNew} aria-label="DocuMind, новый диалог">
       <img src="/mark.svg" alt="" width="38" height="38" />
       <span className="wordmark">DocuMind</span>
     </button>
-    <button type="button" className="button new-chat" onClick={onNew}><Plus size={19} />Новый диалог</button>
+    <button type="button" className="button new-chat" title={compact ? 'Новый диалог' : undefined} onClick={onNew}>
+      <Plus size={19} /><span className={compact ? 'sr-only' : undefined}>Новый диалог</span>
+    </button>
     <nav className="main-nav" aria-label="Рабочее пространство">
       {navigation.map(({ id, label, icon: Icon }) =>
         <button type="button" className={page === id ? 'selected' : ''} key={id}
-          aria-current={page === id ? 'page' : undefined} onClick={() => onPage(id)}>
-          <Icon size={18} strokeWidth={1.7} />{label}
+          aria-current={page === id ? 'page' : undefined} title={compact ? label : undefined} onClick={() => onPage(id)}>
+          <Icon size={18} strokeWidth={1.7} /><span className={compact ? 'sr-only' : undefined}>{label}</span>
         </button>)}
     </nav>
-    <div className="history">
-      <h2>{session ? 'История' : 'Примеры диалогов'}</h2>
+    {compact && <button className="icon-button compact-search" type="button" title="Поиск по диалогам"
+      aria-label="Поиск по диалогам" onClick={onSearch}><Search size={18} /></button>}
+    {!compact && <div className="history">
+      <div className="history-heading"><h2>{session ? 'История' : 'Примеры диалогов'}</h2>
+        <button className="icon-button" type="button" title="Поиск по диалогам" aria-label="Поиск по диалогам"
+          onClick={onSearch}><Search size={16} /></button>
+      </div>
       {!history.length && <p>{loading ? 'Загружаю историю…' : 'Здесь появятся ваши диалоги.'}</p>}
-      <ul>
+      <ul onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
         {history.map((item) => <li key={item.id} className={page === 'chat' && activeId === item.id ? 'selected' : ''}>
+          <div className="history-row">
           <button type="button" className="history-open" title={item.title} onClick={() => onOpen(item)}
             aria-current={page === 'chat' && activeId === item.id ? 'true' : undefined}>
-            <MessageSquare size={15} strokeWidth={1.7} /><span>{item.title}</span>
+            {item.pinned ? <Pin size={15} strokeWidth={1.7} aria-label="Закреплён" />
+              : <MessageSquare size={15} strokeWidth={1.7} aria-hidden />}
+            <span>{item.title}</span>
           </button>
-          {session && <button type="button" className="history-delete" aria-label={`Удалить диалог «${item.title}»`}
-            onClick={() => onDelete(item)}><Trash2 size={15} /></button>}
+          <button type="button" className="history-delete" aria-label={`Действия с диалогом «${item.title}»`}
+            aria-expanded={menu === item.id} onClick={() => setMenu(menu === item.id ? null : item.id)}><Ellipsis size={17} /></button>
+          </div>
+          {menu === item.id && <div className="history-row-menu">
+            <button type="button" onClick={() => { setMenu(null); onPin(item) }}>
+              {item.pinned ? <PinOff size={15} /> : <Pin size={15} />}{item.pinned ? 'Открепить' : 'Закрепить'}
+            </button>
+            <button type="button" onClick={() => { setMenu(null); onRename(item) }}><Pencil size={15} />Переименовать</button>
+            {session && <button type="button" onClick={() => { setMenu(null); onDelete(item) }}><Trash2 size={15} />Удалить</button>}
+          </div>}
         </li>)}
       </ul>
-    </div>
+    </div>}
     <div className="sidebar-footer">
-      <button type="button" className="account" onClick={onAccount}>
-        <span className="avatar" aria-hidden>{session ? session.email[0].toUpperCase() : <BookOpen size={17} />}</span>
-        <span className="account-copy">
-          <strong>{session ? session.email : 'Демо-библиотека'}</strong>
-          <small>{session ? 'Выйти из аккаунта' : 'Войти со своими файлами'}</small>
+      <button type="button" className={`account${page === 'account' ? ' selected' : ''}`} onClick={onAccount}
+        aria-current={page === 'account' ? 'page' : undefined}
+        title={compact ? (session ? 'Профиль' : 'Войти в аккаунт') : accountName}>
+        <span className="avatar" aria-hidden>{session ? accountName.charAt(0).toUpperCase() : <BookOpen size={17} />}</span>
+        <span className={compact ? 'sr-only' : 'account-copy'}>
+          <strong>{accountName}</strong>
+          <small>{session ? 'Профиль' : 'Войти со своими файлами'}</small>
         </span>
-        {session ? <LogOut size={17} /> : <LogIn size={17} />}
+        {!compact && (session ? <ChevronRight size={17} /> : <LogIn size={17} />)}
       </button>
     </div>
   </div>
@@ -86,8 +111,8 @@ function ordinaryUrl(url: string | null) {
   if (url && /^https?:\/\//i.test(url)) return url
 }
 
-function SourceCard({ source, current, focusVersion, onFocus }: {
-  source: Source; current: boolean; focusVersion?: number; onFocus: () => void
+function SourceCard({ source, current, focusVersion, onFocus, onPdf }: {
+  source: Source; current: boolean; focusVersion?: number; onFocus: () => void; onPdf?: () => void
 }) {
   const article = useRef<HTMLElement>(null)
   const url = ordinaryUrl(source.url)
@@ -105,7 +130,10 @@ function SourceCard({ source, current, focusVersion, onFocus }: {
     aria-label={`Источник ${source.number}. ${source.document_title}`}>
     <button className="source-heading" type="button" aria-expanded={current} onClick={onFocus}>
       <span className="source-index">{source.number}</span>
-      <span><strong>{source.document_title}</strong>{source.heading_path && <small>{source.heading_path}</small>}</span>
+      <span><strong>{source.document_title}</strong>
+        <small>{url ? 'Веб' : 'Мои документы'}{source.page_number ? ` · стр. ${source.page_number}` : ''}</small>
+        {source.heading_path && <small>{source.heading_path}</small>}
+      </span>
       <ChevronRight className="source-chevron" size={16} aria-hidden />
     </button>
     <blockquote className={current ? 'quote-full' : 'quote-excerpt'}>
@@ -114,14 +142,18 @@ function SourceCard({ source, current, focusVersion, onFocus }: {
     {current && url && <a className="source-link" href={url} target="_blank" rel="noreferrer">
       Открыть страницу <ExternalLink size={15} />
     </a>}
+    {current && onPdf && <button type="button" className="button secondary source-pdf" onClick={onPdf}>
+      <FileText size={16} />Открыть PDF
+    </button>}
   </article>
 }
 
-export function Materials({ tab, onTab, documents, sources, current, focusVersion, onFocus, onLibrary, onUpload, onExample, onClose, demo, drawer }: {
+export function Materials({ tab, onTab, documents, sources, current, focusVersion, onFocus, onLibrary, onUpload, onExample, onClose, onPdf, demo, drawer }: {
   tab: Panel; onTab: (value: Panel) => void; documents: Document[]; sources: Source[]; current?: number
   focusVersion?: number
   onFocus: (number: number) => void; onLibrary: () => void; onUpload: () => void
   onExample: () => void; onClose: () => void; demo: boolean; drawer?: boolean
+  onPdf: (source: Source) => void
 }) {
   return <div className="materials">
     {!drawer && <div className="panel-title"><h2>Рабочие материалы</h2>
@@ -151,7 +183,10 @@ export function Materials({ tab, onTab, documents, sources, current, focusVersio
     </> : sources.length ? <div className="source-list">
       {sources.map((item) => <SourceCard key={item.number} source={item}
         current={current === item.number} focusVersion={current === item.number ? focusVersion : undefined}
-        onFocus={() => onFocus(item.number)} />)}
+        onFocus={() => onFocus(item.number)}
+        onPdf={!demo && item.document_id && (item.page_number || documents.some((document) =>
+          document.id === item.document_id && document.original_filename?.toLowerCase().endsWith('.pdf')))
+          ? () => onPdf(item) : undefined} />)}
     </div> : <div className="panel-empty"><Quote size={25} /><p>Здесь появятся фрагменты, использованные в ответе.</p>
       {demo && <button className="button secondary" type="button" onClick={onExample}>Открыть пример</button>}
     </div>}

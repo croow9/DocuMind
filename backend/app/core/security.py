@@ -24,12 +24,13 @@ def verify_password(plain: str, hashed: str) -> bool:
     return bcrypt.checkpw(plain_bytes, hashed.encode("utf-8"))
 
 
-def create_access_token(user_id: UUID) -> str:
+def create_access_token(user_id: UUID, *, version: int = 0) -> str:
     now = datetime.now(UTC)
 
     payload: dict[str, Any] = {
         "sub": str(user_id),
         "type": "access",
+        "ver": version,
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
     }
@@ -41,8 +42,8 @@ def create_access_token(user_id: UUID) -> str:
     )
 
 
-def decode_access_token(token: str) -> UUID:
-    """Raise jwt.InvalidTokenError (incl. expired) on any invalid token."""
+def access_token_identity(token: str) -> tuple[UUID, int]:
+    """Return the user and credential version from a verified access token."""
     payload: dict[str, Any] = jwt.decode(
         token,
         settings.jwt_secret_key,
@@ -50,4 +51,16 @@ def decode_access_token(token: str) -> UUID:
     )
     if payload.get("type") != "access":
         raise jwt.InvalidTokenError("Not an access token")
-    return UUID(payload["sub"])
+    version = payload.get("ver", 0)
+    if type(version) is not int or version < 0:
+        raise jwt.InvalidTokenError("Invalid token version")
+    try:
+        return UUID(payload["sub"]), version
+    except (KeyError, ValueError, TypeError, AttributeError) as exc:
+        raise jwt.InvalidTokenError("Invalid token subject") from exc
+
+
+def decode_access_token(token: str) -> UUID:
+    """Raise jwt.InvalidTokenError (incl. expired) on any invalid token."""
+    user_id, _ = access_token_identity(token)
+    return user_id

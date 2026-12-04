@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime, ForeignKey, Text, Uuid, func
 from sqlalchemy import Enum as SqlEnum
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -29,6 +30,10 @@ class MessageORM(Base):
         )
     )
     content: Mapped[str] = mapped_column(Text)
+    search_scope: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    reply_to: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("messages.id", ondelete="SET NULL"), index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

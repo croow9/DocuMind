@@ -13,7 +13,7 @@ from app.schemas.search import RetrievedChunk
 
 def _searchable_chunks(
     owner_id: UUID, document_ids: Sequence[UUID] | None
-) -> Select[UUID, UUID, str, str | None, str]:
+) -> Select[UUID, UUID, str, str | None, str, int | None]:
     """Основа обоих поисков: чанки, которые этот пользователь вправе увидеть.
 
     В chunks нет owner_id, владельца знает только документ, поэтому нужен JOIN.
@@ -27,6 +27,7 @@ def _searchable_chunks(
             DocumentORM.title.label("document_title"),
             ChunkORM.heading_path,
             ChunkORM.content,
+            ChunkORM.page_number,
         )
         .join(DocumentORM, DocumentORM.id == ChunkORM.document_id)
         .where(

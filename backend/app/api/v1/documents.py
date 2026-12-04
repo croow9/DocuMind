@@ -1,14 +1,23 @@
+import asyncio
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, UploadFile, status
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from pypdf.errors import PdfReadError
 
 from app.api.deps import ProducerDep, SessionDep, UserDep
 from app.api.rate_limit import UPLOAD_PER_MINUTE
+from app.ingestion.parser import locate_pdf_quote
 from app.schemas.document import DocumentCreate, DocumentRead
 from app.services.document_service import DocumentService
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
+
+
+class PdfPreview(BaseModel):
+    quote: str | None = Field(default=None, max_length=800)
 
 
 @router.post(
@@ -71,3 +80,23 @@ async def get_document(
 async def delete_document(document_id: UUID, user: UserDep, db: SessionDep) -> None:
     service = DocumentService(db)
     await service.delete(user, document_id)
+
+
+@router.post("/{document_id}/pdf", response_class=FileResponse)
+async def preview_pdf(
+    document_id: UUID, payload: PdfPreview, user: UserDep, db: SessionDep
+) -> FileResponse:
+    path = await DocumentService(db).pdf_file(user, document_id)
+    await db.close()
+    headers = {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if payload.quote:
+        try:
+            page = await asyncio.to_thread(locate_pdf_quote, path, payload.quote)
+        except PdfReadError:
+            page = None
+        if page:
+            headers["X-PDF-Page"] = str(page)
+    return FileResponse(path, media_type="application/pdf", headers=headers)

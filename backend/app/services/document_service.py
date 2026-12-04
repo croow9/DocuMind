@@ -14,6 +14,7 @@ from app.messaging.topics import IngestionTopics
 from app.models import DocumentORM, UserORM
 from app.models.document import DocumentStatus, SourceType
 from app.repositories.document_repo import DocumentRepository
+from app.repositories.user_repo import UserRepository
 from app.schemas.document import DocumentCreate
 from app.schemas.events import IngestionRequested
 
@@ -99,6 +100,20 @@ class DocumentService:
     ) -> Sequence[DocumentORM]:
         return await self.repo.list_for_owner(user.id, limit=limit, offset=offset)
 
+    async def pdf_file(self, user: UserORM, document_id: UUID) -> Path:
+        document = await self.get(user, document_id)
+        if (
+            document.source_type is not SourceType.UPLOAD
+            or Path(document.original_filename or "").suffix.lower() != ".pdf"
+        ):
+            raise HTTPException(
+                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Документ не является PDF"
+            )
+        path = document_file_path(document_id, ".pdf")
+        if not path.is_file():
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Файл PDF недоступен")
+        return path
+
     async def delete(self, user: UserORM, document_id: UUID) -> None:
         document = await self.get(user, document_id)
         await self.repo.delete(document)
@@ -130,5 +145,7 @@ class DocumentService:
 
     async def _create(self, document: DocumentORM) -> DocumentORM:
         await self.repo.create(document)
+        if document.source_type is SourceType.UPLOAD:
+            await UserRepository(self.session).record_upload(document.owner_id)
         await self.session.commit()
         return document

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { answer, api, ApiError, errorText } from './api'
-import type { Conversation, Detail, Document, Message, OwnProfile, Profile, Scope, Session } from './api'
+import { answer, api, ApiError, errorText, scopeForMessage, searchScope } from './api'
+import type { Conversation, Detail, Document, Message, OwnProfile, Profile, Scope, Session, TurnAction } from './api'
 import { demoAnswer, demoDocuments, demoHistory } from './demo'
 
 const documentScope: Scope = { mode: 'documents', ids: [] }
@@ -15,6 +15,11 @@ function message(role: Message['role'], content: string): Message {
 
 function updateLast(messages: Message[], update: Partial<Message>) {
   return [...messages.slice(0, -1), { ...messages[messages.length - 1], ...update }]
+}
+
+function sortedHistory(items: Conversation[]) {
+  return [...items].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+    || Date.parse(b.created_at) - Date.parse(a.created_at) || a.id.localeCompare(b.id))
 }
 
 export function useWorkspace(session: Session | null, onExpired: () => void) {
@@ -32,6 +37,7 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
   const [loadingConversation, setLoadingConversation] = useState(false)
   const [streaming, setStreaming] = useState(false)
   const [stage, setStage] = useState('')
+  const [steps, setSteps] = useState<string[]>([])
   const generation = useRef<AbortController | null>(null)
   const loading = useRef<AbortController | null>(null)
   const resources = useRef(0)
@@ -102,6 +108,7 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
     setLoadingConversation(false)
     setStreaming(false)
     setStage('')
+    setSteps([])
     setError('')
   }
 
@@ -137,21 +144,33 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
     demoConversations.current.set(detail.id, detail)
     setHistory((previous) => previous.some((item) => item.id === detail.id)
       ? previous.map((item) => item.id === detail.id ? detail : item)
-      : [detail, ...previous])
+      : sortedHistory([detail, ...previous]))
     setActive(detail)
     setMessages(transcript)
   }
 
-  async function send(question: string, restoreDraft: () => void) {
+  async function updateConversation(item: Conversation, changes: { title?: string; pinned?: boolean }) {
+    const updated = token ? await api.updateConversation(token, item.id, changes) : { ...item, ...changes }
+    const cached = demoConversations.current.get(item.id)
+    if (!token && cached) demoConversations.current.set(item.id, { ...cached, ...updated })
+    setHistory((previous) => sortedHistory(previous.map((entry) => entry.id === item.id ? updated : entry)))
+    setActive((previous) => previous?.id === item.id ? updated : previous)
+  }
+
+  async function send(question: string, restoreDraft: () => void, action?: TurnAction) {
     if (generation.current || loadingConversation) return
     setError('')
-    const user = message('user', question)
+    const chosenScope = action?.mode === 'retry' ? scopeForMessage(action.message.search_scope, scope) : scope
+    const user = action?.mode === 'retry' ? action.message : {
+      ...message('user', question), search_scope: searchScope(chosenScope), reply_to: action?.message.id,
+    }
+    const transcript = action?.mode === 'retry' ? messages : [...messages, user]
     const assistant = { ...message('assistant', ''), pending: true }
     const title = Array.from(question.replace(/\s+/g, ' ')).slice(0, 60).join('')
 
     if (!token) {
       const detail = active ?? { id: localId(), title, created_at: user.created_at }
-      storeDemo(detail, [...messages, user, { ...assistant, ...demoAnswer(question, scope), pending: false }])
+      storeDemo(detail, [...transcript, { ...assistant, ...demoAnswer(question, chosenScope), pending: false, reply_to: user.id }])
       return
     }
 
@@ -164,19 +183,21 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
     let finished = false
     let sources: Message['citations'] = []
     let text = ''
+    let questionId = user.id
     setStreaming(true)
     setStage('')
-    setMessages([...messages, user, assistant])
+    setSteps([])
+    setMessages([...transcript, assistant])
     try {
       if (!chat) {
         chat = await api.createConversation(token, signal)
         if (signal.aborted) return
         setActive(chat)
-        setHistory((previous) => [chat!, ...previous])
+        setHistory((previous) => sortedHistory([chat!, ...previous]))
       }
       const conversation = chat
       started = true
-      for await (const event of answer(token, conversation.id, question, scope, signal)) {
+      for await (const event of answer(token, conversation.id, question, chosenScope, signal, action)) {
         if (signal.aborted) break
         if (!requested) {
           requested = true
@@ -187,8 +208,18 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
           }
         }
         switch (event.event) {
+          case 'accepted': {
+            questionId = event.data.message_id
+            const id = questionId
+            if (action?.mode !== 'retry') {
+              setMessages((items) => items.map((item) => item.id === user.id ? { ...item, id } : item))
+            }
+            break
+          }
           case 'status':
             setStage(event.data.text)
+            setSteps((previous) => [...previous, event.data.text])
+            if (event.data.stage === 'warning') setMessages((items) => updateLast(items, { warning: event.data.text }))
             break
           case 'sources':
             sources = event.data
@@ -198,10 +229,15 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
             text += event.data.text
             setMessages((items) => updateLast(items, { content: text }))
             break
-          case 'done':
+          case 'done': {
             finished = true
-            setMessages((items) => updateLast(items, { pending: false }))
+            const used = new Set(event.data.citations)
+            const citedSources = sources.filter((source) => used.has(source.number))
+            setMessages((items) => updateLast(items, {
+              id: event.data.message_id, pending: false, reply_to: questionId, citations: citedSources,
+            }))
             break
+          }
           case 'error':
             throw new ApiError(502, event.data.detail)
         }
@@ -217,7 +253,7 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
       if (generation.current === controller) {
         setStage('')
         if (!finished) {
-          setMessages(requested ? [...messages, user] : messages)
+          setMessages(requested ? transcript.map((item) => item.id === user.id ? { ...item, id: questionId } : item) : messages)
           if (signal.aborted) setError('Ответ остановлен.')
           if (started && chat) {
             try {
@@ -226,7 +262,7 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
                 setMessages(saved.messages)
                 setActive(saved)
                 setHistory((previous) => previous.map((item) => item.id === saved.id ? saved : item))
-                if (saved.messages.length === messages.length) restoreDraft()
+                if (action?.mode !== 'retry' && saved.messages.length === messages.length) restoreDraft()
               }
             } catch {
               if (generation.current === controller && !requested) restoreDraft()
@@ -243,7 +279,7 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
 
   return {
     active, documents, error, resourceError, loadingResources, history, profiles, ownProfiles,
-    loadingConversation, messages, scope, stage, streaming, newConversation, openConversation, refresh,
+    loadingConversation, messages, scope, stage, steps, streaming, newConversation, openConversation, refresh, updateConversation,
     report, send, stop, setError, setScope, setDocuments, setHistory, setOwnProfiles,
   }
 }
