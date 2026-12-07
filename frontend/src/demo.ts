@@ -1,11 +1,11 @@
-import type { Detail, Document, Scope, Source } from './api'
+import type { Detail, Document, Scope, Source, SourceFragment } from './api'
 
 const created_at = '2026-11-18T12:00:00Z'
 
 export const demoDocuments: Document[] = [
-  { id: 'release', title: 'Руководство по релизам', original_filename: 'release-guide.md', chunk_count: 12 },
-  { id: 'api', title: 'Справочник API', original_filename: 'api-reference.pdf', chunk_count: 24 },
-  { id: 'support', title: 'Поддержка и инциденты', original_filename: 'support-playbook.txt', chunk_count: 8 },
+  { id: 'release', title: 'Руководство по релизам', original_filename: 'release-guide.md', chunk_count: 2 },
+  { id: 'api', title: 'Справочник API', original_filename: 'api-reference.md', chunk_count: 1 },
+  { id: 'support', title: 'Поддержка и инциденты', original_filename: 'support-playbook.txt', chunk_count: 1 },
 ].map((doc) => ({ ...doc, created_at, source_type: 'upload', source_url: null, status: 'ready', error: null }))
 
 const extracts = {
@@ -29,6 +29,25 @@ const extracts = {
 
 type ExtractName = keyof typeof extracts
 
+const surroundingText: Record<ExtractName, [string, string]> = {
+  checks: ['Соберите изменения версии и уточните, кто принимает решение о выкладке.', 'Перед началом предупредите дежурного и укажите ожидаемое время завершения.'],
+  deploy: ['Отметьте время запуска новой версии, чтобы найти его на графиках мониторинга.', 'Если проверка прошла успешно, отметьте результат в журнале релиза.'],
+  limits: ['Ограничение частоты применяется к запросам клиента за установленное окно.', 'Если лимит срабатывает регулярно, уменьшите частоту или объедините однотипные запросы.'],
+  incidents: ['Создайте запись об инциденте и разместите ссылку в канале дежурных.', 'Зафиксируйте время проверки после отката и сообщите о текущем статусе.'],
+}
+
+export function demoSourceContext(documentId: string): SourceFragment[] {
+  return (Object.entries(extracts) as [ExtractName, (typeof extracts)[ExtractName]][])
+    .filter(([, extract]) => extract.document_id === documentId)
+    .flatMap(([id, extract]) => [
+      { id: `${id}-before`, heading_path: extract.heading_path, content: surroundingText[id][0] },
+      { id, heading_path: null, content: extract.content },
+      { id: `${id}-after`, heading_path: null, content: surroundingText[id][1] },
+    ])
+}
+
+export const filteredAnswer = 'В выбранных документах нет ответа на этот вопрос. Попробуйте поиск по всем документам.'
+
 function demoSources(names: ExtractName[]): Source[] {
   return names.map((name, index) => {
     const item = extracts[name]
@@ -42,17 +61,17 @@ function demoSources(names: ExtractName[]): Source[] {
 export const examples = [
   {
     label: 'Подготовиться к релизу', question: 'Что нужно проверить перед релизом?',
-    description: 'Соберите шаги из руководства', refs: ['checks', 'deploy'] as ExtractName[],
+    refs: ['checks', 'deploy'] as ExtractName[],
     answer: 'Перед релизом пройдите три проверки.\n\n1. **Дождитесь зелёного CI.** Прогоните миграции на тестовой базе и проверьте ответы API на стенде. [1]\n2. **Подготовьте откат.** Зафиксируйте рабочую версию до начала выкладки. [1]\n3. **Проверьте приложение после выкладки.** Сделайте сквозной запрос и наблюдайте за частотой ошибок 15 минут. [2]',
   },
   {
     label: 'Разобраться с HTTP 429', question: 'Что делать, если API вернул HTTP 429?',
-    description: 'Найдите правило в справочнике API', refs: ['limits'] as ExtractName[],
+    refs: ['limits'] as ExtractName[],
     answer: 'Прочитайте заголовок `Retry-After`. Он содержит **число секунд до следующей попытки**. Выждите это время и повторите запрос. [1]',
   },
   {
     label: 'Среагировать на инцидент', question: 'С чего начать разбор инцидента?',
-    description: 'Найдите первые действия дежурного', refs: ['incidents'] as ExtractName[],
+    refs: ['incidents'] as ExtractName[],
     answer: 'Зафиксируйте время начала и влияние на пользователей. Затем **назначьте координатора** и заведите общую хронологию действий. Если сбой связан со свежим релизом, согласуйте откат с координатором. [1]',
   },
 ]
@@ -60,20 +79,21 @@ export const examples = [
 export function demoAnswer(question: string, scope: Scope) {
   const allowed = (name: ExtractName) => scope.mode === 'documents' &&
     (!scope.ids.length || scope.ids.includes(extracts[name].document_id))
-  const exact = examples.find((example) => example.question === question && example.refs.every(allowed))
-  if (exact) return { content: exact.answer, citations: demoSources(exact.refs) }
-
-  const terms = question.toLowerCase().match(/[\p{L}\p{N}-]{3,}/gu) ?? []
-  const matches = (Object.keys(extracts) as ExtractName[]).filter((name) =>
-    allowed(name) && terms.some((term) => extracts[name].content.toLowerCase().includes(term)),
+  const query = question.trim().toLocaleLowerCase()
+  const exact = examples.find((example) => example.question.toLocaleLowerCase() === query)
+  const rollback = /откат\p{L}*|вернут\p{L}*\s+к\s+предыдущ\p{L}*\s+верс/iu.test(query)
+  const result = exact ?? (
+    /\b429\b|\bretry[- ]after\b|лимит\p{L}*\s+запрос/iu.test(query) ? examples[1]
+      : rollback ? {
+        refs: ['deploy', 'checks'] as ExtractName[],
+        answer: 'Остановите выкладку и вернитесь к предыдущей рабочей версии. [1] Используйте версию, которую зафиксировали перед релизом. [2]',
+      }
+      : /перед\s+релиз|подготов\p{L}*\s+к\s+релиз/iu.test(query) ? examples[0]
+      : /инцидент/iu.test(query) && /нача|перв|реаг/iu.test(query) ? examples[2] : undefined
   )
-  const citations = demoSources(matches)
-  return {
-    content: citations.length
-      ? citations.map((source) => `${source.content} [${source.number}]`).join('\n\n')
-      : 'В демобиблиотеке нет подходящего фрагмента. Попробуйте спросить о релизах, лимитах API или инцидентах.',
-    citations,
-  }
+  if (result?.refs.every(allowed)) return { content: result.answer, citations: demoSources(result.refs) }
+  return { content: result && scope.mode === 'documents' && scope.ids.length ? filteredAnswer
+    : 'В демо доступны три сценария — релиз и откат, HTTP 429 и первые действия при инциденте. Войдите, чтобы искать по своим файлам.', citations: [] }
 }
 
 export const demoHistory: Detail[] = examples.slice(0, 2).map((example, index) => ({

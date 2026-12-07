@@ -44,6 +44,7 @@ export type SearchScope = {
 }
 export type TurnAction = { mode: 'retry' | 'edit'; message: Message }
 export type PdfFile = { data: Uint8Array<ArrayBuffer>; page: number | null }
+export type PdfCitation = Pick<Source, 'content' | 'page_number'>
 export type Session = { email: string; token: string }
 export type Account = {
   id: string
@@ -52,7 +53,11 @@ export type Account = {
   created_at: string
   uploaded_files: number
   library_documents: number
+  has_password: boolean
 }
+
+export type OAuthProvider = 'google' | 'github'
+export type SourceFragment = { id: string; heading_path: string | null; content: string }
 
 type ChatEvent =
   | { event: 'accepted'; data: { message_id: string } }
@@ -110,16 +115,31 @@ async function all<T>(path: string, token: string, options?: { query?: string; s
 }
 
 export const api = {
-  async signIn(email: string, password: string): Promise<Session> {
+  async signIn(email: string, password: string, signal?: AbortSignal): Promise<Session> {
     const { access_token } = await json<{ access_token: string }>('/auth/login', undefined, {
       method: 'POST',
       body: new URLSearchParams({ username: email, password }),
+      signal,
     })
     return { email, token: access_token }
   },
-  async register(email: string, password: string) {
-    await request('/auth/register', undefined, payload({ email, password }))
-    return api.signIn(email, password)
+  async register(email: string, password: string, signal?: AbortSignal) {
+    await request('/auth/register', undefined, { ...payload({ email, password }), signal })
+  },
+  oauthProviders: (signal?: AbortSignal) => json<OAuthProvider[]>('/auth/oauth/providers', undefined, { signal }),
+  forgotPassword: (email: string, signal: AbortSignal) =>
+    request('/auth/password/forgot', undefined, { ...payload({ email }), signal }),
+  resetPassword: (token: string, password: string, signal: AbortSignal) =>
+    request('/auth/password/reset', undefined, { ...payload({ token, password }), signal }),
+  sourceContext: (token: string, documentId: string, chunkId: string, signal: AbortSignal) =>
+    json<SourceFragment[]>(`/documents/${documentId}/fragments/${chunkId}`, token, { signal }),
+  oauthStart: (provider: OAuthProvider, signal: AbortSignal) =>
+    json<{ authorization_url: string }>(`/auth/oauth/${provider}/start`, undefined, { method: 'POST', signal }),
+  async oauthComplete(provider: OAuthProvider, code: string, state: string): Promise<Session> {
+    const { email, access_token } = await json<{ email: string; access_token: string }>(
+      `/auth/oauth/${provider}/complete`, undefined, payload({ code, state }),
+    )
+    return { email, token: access_token }
   },
   account: (token: string, signal?: AbortSignal) => json<Account>('/auth/me', token, { signal }),
   updateAccount: (token: string, displayName: string | null) =>
@@ -146,13 +166,17 @@ export const api = {
   },
   deleteDocument: (token: string, id: string) =>
     request(`/documents/${id}`, token, { method: 'DELETE' }),
-  async previewPdf(token: string, source: Source, signal: AbortSignal): Promise<PdfFile> {
-    const response = await request(`/documents/${source.document_id}/pdf`, token, {
-      ...payload({ quote: source.page_number ? undefined : source.content.slice(0, 800) }), signal,
+  documentText: (token: string, id: string, signal: AbortSignal) =>
+    request(`/documents/${id}/text`, token, { signal }).then((response) => response.text()),
+  documentFragments: (token: string, id: string, offset: number, limit: number, signal: AbortSignal) =>
+    json<SourceFragment[]>(`/documents/${id}/fragments?offset=${offset}&limit=${limit}`, token, { signal }),
+  async previewPdf(token: string, documentId: string, signal: AbortSignal, citation?: PdfCitation): Promise<PdfFile> {
+    const response = await request(`/documents/${documentId}/pdf`, token, {
+      ...payload({ quote: citation?.page_number ? undefined : citation?.content.slice(0, 800) }), signal,
     })
     return {
       data: new Uint8Array(await response.arrayBuffer()),
-      page: source.page_number ?? (Number(response.headers.get('X-PDF-Page')) || null),
+      page: citation?.page_number ?? (Number(response.headers.get('X-PDF-Page')) || null),
     }
   },
   profiles: (token: string) => json<Profile[]>('/web-profiles', token),

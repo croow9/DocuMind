@@ -1,22 +1,31 @@
 import {
-  BookOpen, ChevronRight, CircleAlert, ClipboardList, Code2, FileText, History, LoaderCircle, Menu, Moon,
-  PanelLeftClose, PanelLeftOpen, PanelRightOpen, Pencil, Radio, RotateCcw, Sun, Upload, X,
+  BookOpen, ChevronDown, ChevronRight, CircleAlert, History, LoaderCircle, Menu, Moon,
+  PanelLeftClose, PanelLeftOpen, PanelRightOpen, Pencil, RotateCcw, Sun, Upload, X,
 } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AccountPage } from './AccountPage'
+import { AsyncContent } from './AsyncContent'
+import { AuthPage, authPaths } from './AuthPage'
+import type { AuthMode } from './AuthPage'
 import { Composer } from './Composer'
+import { CitationFlight, type CitationOrigin } from './CitationFlight'
 import { CopyButton } from './CopyButton'
-import { AuthDialog, ConfirmDialog, Dialog, ProfileDialog } from './Dialog'
+import { ConfirmDialog, Dialog, ProfileDialog } from './Dialog'
 import { ExportMenu } from './ExportMenu'
 import { HistorySearch, RenameDialog } from './HistoryTools'
-import { LibraryPage, Materials, ProfilesPage, Sidebar } from './Panels'
+import { LibraryReader } from './LibraryReader'
+import { CitationList, LibraryPage, Materials, ProfilesPage, Sidebar } from './Panels'
 import type { Page, Panel } from './Panels'
+import { SourceReader } from './SourceReader'
 import { api, ApiError, errorText, scopeForMessage } from './api'
-import type { Account, Conversation, Document, Message, OwnProfile, Session, Source, TurnAction } from './api'
-import { demoHistory, examples } from './demo'
+import type { Account, Conversation, Document, Message, OwnProfile, Scope, Session, Source, TurnAction } from './api'
+import { examples, filteredAnswer } from './demo'
+import { clearOAuthDestination, readOAuthReturn } from './oauth'
 import { useWorkspace } from './useWorkspace'
 import { WorkspaceTool } from './WorkspaceTools'
 import { answerMarkdown, transcriptMarkdown } from './transcriptExport'
+import { readTab, readTabJson, saveTab } from './tabStorage'
+import { chatPath, locationPath, readChatLink } from './chatLinks'
 
 const sessionKey = 'documind-session'
 const themeKey = 'documind-theme'
@@ -26,10 +35,24 @@ const PdfViewer = lazy(() => import('./PdfViewer'))
 const DraftEditor = lazy(() => import('./DraftEditor'))
 const pagePaths = { chat: '/', library: '/library', profiles: '/web-profiles', account: '/profile' } satisfies Record<Page, string>
 
+function currentAuthPage(): AuthMode | null {
+  return (Object.keys(authPaths) as AuthMode[]).find((mode) => authPaths[mode] === location.pathname) ?? null
+}
+
+function authReturnPath(signedIn?: boolean) {
+  const previous = history.state?.authReturnPath
+  const chat = typeof previous === 'string' ? readChatLink(previous) : null
+  if (chat) return signedIn === undefined || chat.private === signedIn ? chatPath(chat.id, chat.answerId) : pagePaths.chat
+  if (previous === pagePaths.account && signedIn === false) return pagePaths.chat
+  const path = typeof previous === 'string' ? previous.split('#', 1)[0] : null
+  return Object.values(pagePaths).find((candidate) => candidate === path) ?? pagePaths.chat
+}
+
 function currentPage(signedIn: boolean): Page {
-  if (location.pathname === pagePaths.account) return signedIn ? 'account' : 'chat'
-  if (location.pathname === pagePaths.library) return 'library'
-  if (location.pathname === pagePaths.profiles) return 'profiles'
+  const path = currentAuthPage() ? authReturnPath(signedIn) : location.pathname
+  if (path === pagePaths.account) return signedIn ? 'account' : 'chat'
+  if (path === pagePaths.library) return 'library'
+  if (path === pagePaths.profiles) return 'profiles'
   return 'chat'
 }
 
@@ -56,7 +79,12 @@ function useMedia(query: string) {
 
 export default function App() {
   const [session, setSession] = useState(readSession)
-  const [auth, setAuth] = useState<'normal' | 'expired' | null>(null)
+  const [oauthReturn, setOAuthReturn] = useState(readOAuthReturn)
+  const [authMode, setAuthMode] = useState(() => currentAuthPage() ?? oauthReturn?.mode ?? null)
+  const [oauthError, setOAuthError] = useState('')
+  const [expiredEmail, setExpiredEmail] = useState('')
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const oauthExchange = useRef<Promise<Session> | null>(null)
   const prefersDark = useMedia('(prefers-color-scheme: dark)')
   const [theme, setTheme] = useState(() => localStorage.getItem(themeKey))
   const dark = theme ? theme === 'dark' : prefersDark
@@ -72,7 +100,90 @@ export default function App() {
     setSession(next)
   }, [])
 
-  const expired = useCallback(() => { saveSession(null); setAuth('expired') }, [saveSession])
+  useEffect(() => {
+    function protectPrivateLink() {
+      const path = locationPath()
+      if (session || !readChatLink(path)?.private) return false
+      history.replaceState({ authReturnPath: path, authReason: 'Войдите, чтобы открыть диалог.' }, '', authPaths.login)
+      setAuthMode('login')
+      return true
+    }
+    function syncAuthPage() {
+      if (protectPrivateLink()) return
+      const current = currentAuthPage()
+      setAuthMode(current)
+      setOAuthReturn(null)
+      setOAuthError('')
+      if (!current) setExpiredEmail('')
+    }
+    protectPrivateLink()
+    window.addEventListener('popstate', syncAuthPage)
+    return () => window.removeEventListener('popstate', syncAuthPage)
+  }, [session])
+
+  useLayoutEffect(() => {
+    if (session && authMode && !oauthReturn) {
+      history.replaceState(null, '', authReturnPath(true))
+      setAuthMode(null)
+    } else if (!authMode) {
+      returnFocus.current?.focus({ preventScroll: true })
+      returnFocus.current = null
+    }
+  }, [authMode, oauthReturn, session])
+
+  const expired = useCallback(() => {
+    const previous = readSession()
+    if (!previous) return
+    history.replaceState({ authReturnPath: locationPath() }, '', authPaths.login)
+    setExpiredEmail(previous.email)
+    saveSession(null)
+    setAuthMode('login')
+  }, [saveSession])
+
+  function openAuth(reason?: string) {
+    if (document.activeElement instanceof HTMLElement) returnFocus.current = document.activeElement
+    history.pushState({ authReturnPath: locationPath(), authReason: reason }, '', authPaths.login)
+    setAuthMode('login')
+  }
+
+  const closeAuth = useCallback((next: Session | null = null) => {
+    history.replaceState(null, '', authReturnPath(Boolean(next)))
+    setExpiredEmail('')
+    setOAuthReturn(null)
+    setOAuthError('')
+    setAuthMode(null)
+    if (next) saveSession(next)
+  }, [saveSession])
+
+  useEffect(() => {
+    if (!oauthReturn) return
+    const { provider, mode, returnPath, code, state, error } = oauthReturn
+    history.replaceState({ authReturnPath: returnPath }, '', authPaths[mode])
+    clearOAuthDestination(provider)
+    if (session) {
+      closeAuth(session)
+      return
+    }
+    if (error || !code || !state) {
+      setOAuthError(error === 'access_denied' ? 'Вы отменили вход. Попробуйте снова или войдите по почте.'
+        : 'Не удалось подтвердить вход. Запустите его ещё раз.')
+      setOAuthReturn(null)
+      return
+    }
+
+    let active = true
+    // Keep a single exchange while React replays effects in development.
+    oauthExchange.current ??= api.oauthComplete(provider, code, state)
+    oauthExchange.current.then((next) => {
+      if (active) closeAuth(next)
+    }).catch((reason: unknown) => {
+      if (!active) return
+      setOAuthError(errorText(reason))
+      setOAuthReturn(null)
+    })
+    return () => { active = false }
+  }, [closeAuth, oauthReturn, session])
+
   const toggleTheme = () => {
     const next = dark ? 'light' : 'dark'
     localStorage.setItem(themeKey, next)
@@ -80,67 +191,97 @@ export default function App() {
   }
 
   return <>
-    <Workspace key={session?.email ?? 'demo'} session={session} dark={dark} onTheme={toggleTheme}
-      onSignIn={() => setAuth('normal')} onSignOut={() => saveSession(null)} onExpired={expired}
-      onPasswordChanged={(token) => { if (session) saveSession({ ...session, token }) }} />
-    {auth && <AuthDialog expired={auth === 'expired'} onClose={() => setAuth(null)} onSession={(next) => {
-      saveSession(next)
-      setAuth(null)
-    }} />}
+    {!oauthReturn && <div hidden={Boolean(authMode && !session)}>
+      <Workspace key={session?.email ?? 'demo'} session={session} authOpen={Boolean(authMode && !session)} dark={dark} onTheme={toggleTheme}
+        onSignIn={openAuth} onSignOut={() => saveSession(null)} onExpired={expired}
+        onPasswordChanged={(token) => { if (session) saveSession({ ...session, token }) }} />
+    </div>}
+    {authMode && !session && <AuthPage mode={authMode} returnPath={authReturnPath(false)} oauthReturnPath={authReturnPath()} expiredEmail={expiredEmail}
+      reason={typeof history.state?.authReason === 'string' ? history.state.authReason : undefined}
+      dark={dark} onTheme={toggleTheme} onBack={() => closeAuth()} onSession={closeAuth}
+      oauthCallback={oauthReturn?.provider ?? null} oauthError={oauthError} onDismissOAuthError={() => setOAuthError('')}
+      onMode={(mode) => { history.replaceState(history.state, '', authPaths[mode]); setAuthMode(mode) }} />}
   </>
 }
 
-const suggestionIcons = [ClipboardList, Code2, Radio]
+const questionIdeas = [
+  { label: 'Кратко пересказать', question: 'Кратко перескажи основные идеи в моих документах.' },
+  { label: 'Выделить шаги', question: 'Какие практические шаги описаны в документах?' },
+  { label: 'Найти связанные темы', question: 'Какие темы повторяются в нескольких документах?' },
+]
 
-function Welcome({ demo, ready, loading, onQuestion, onUpload }: {
-  demo: boolean; ready: boolean; loading: boolean; onQuestion: (value: string) => void; onUpload: () => void
-}) {
-  const signedPrompts = [
-    { label: 'Кратко пересказать', description: 'Выделите главное', question: 'Кратко перескажи основные идеи в моих документах.' },
-    { label: 'Выделить шаги', description: 'Соберите план действий', question: 'Какие практические шаги описаны в документах?' },
-    { label: 'Найти связанные темы', description: 'Сопоставьте источники', question: 'Какие темы повторяются в нескольких документах?' },
-  ]
-  return <section className="welcome" aria-labelledby="welcome-title">
+function Welcome() {
+  const [firstVisit] = useState(() => !readTab('documind-welcome-seen'))
+  useEffect(() => {
+    if (firstVisit) saveTab('documind-welcome-seen', '1')
+  }, [firstVisit])
+  return <section className="welcome" aria-labelledby="welcome-title" data-intro={firstVisit}>
     <div className="welcome-hero">
       <img className="hero-art" src="/archive.webp" alt="" fetchPriority="high" />
       <div className="hero-text">
-        <h1 id="welcome-title">Спросите свои<br />документы.</h1>
-        <p>Задайте вопрос и получите ответ<br className="hero-break" /> со ссылками на точные фрагменты.</p>
+        <h1 id="welcome-title">Спросите<br className="hero-break" /> документы</h1>
+        <p>Ответы со ссылками на источники.</p>
+      </div>
+      <div className="archive-stack" aria-hidden="true">
+        <div className="archive-leaf leaf-back" />
+        <div className="archive-leaf leaf-middle" />
+        <div className="archive-leaf leaf-front">
+          <div className="leaf-letterhead"><BookOpen /><span /></div>
+          <div className="leaf-lines"><i /><i /><i /><i /></div>
+          <span className="leaf-reference">1</span>
+        </div>
       </div>
     </div>
-    {(demo || ready) ? <section className="suggestions" aria-labelledby="suggestions-title">
-      <h2 id="suggestions-title">{demo ? 'Попробуйте на примерах' : 'С чего начать'}</h2>
-      <div className="suggestion-list">
-        {(demo ? examples : signedPrompts).map(({ label, description, question }, index) => {
-          const Icon = suggestionIcons[index]
-          return <button key={label} type="button" onClick={() => onQuestion(question)} className="suggestion">
-            <Icon size={20} strokeWidth={1.7} className="suggestion-icon" />
-            <strong>{label}</strong>
-            <span>{description}</span>
-            <ChevronRight className="suggestion-chevron" size={16} aria-hidden />
-          </button>
-        })}
-      </div>
-    </section> : loading ? <p className="chat-status" role="status">
-      <LoaderCircle className="spin" size={19} />Загружаю библиотеку…
-    </p> : <div className="welcome-empty">
-      <FileText size={23} /><div><h2>Добавьте первый документ</h2><p>Загрузите PDF, Markdown или TXT. После индексации задайте вопрос по его содержимому.</p></div>
-      <button type="button" className="button secondary" onClick={onUpload}><Upload size={17} />Загрузить файл</button>
-    </div>}
   </section>
+}
+
+function StarterActions({ demo, ready, onQuestion, onUpload }: {
+  demo: boolean; ready: boolean; onQuestion: (value: string) => void; onUpload: () => void
+}) {
+  const menu = useId()
+  const note = useId()
+  const label = demo ? 'Попробовать на примере' : 'Идеи для вопроса'
+  return <div className="starter-actions">
+    {(demo || ready) && <>
+      <button type="button" className="button secondary" popoverTarget={menu}>
+        <BookOpen size={16} aria-hidden />{label}<ChevronDown size={14} aria-hidden />
+      </button>
+      <div className="export-options starter-menu" popover="auto" id={menu} aria-label={label}>
+        {(demo ? examples : questionIdeas).map(({ label: prompt, question }) => <button key={prompt} type="button"
+          className="button subtle" popoverTarget={menu} popoverTargetAction="hide" onClick={() => onQuestion(question)}>{prompt}</button>)}
+      </div>
+    </>}
+    <button className="button primary" type="button" onClick={onUpload} aria-describedby={demo ? note : undefined}>
+      <Upload size={16} aria-hidden />Задать вопрос по своему файлу
+    </button>
+    {demo && <span className="starter-note" id={note}>Для своего файла нужен аккаунт</span>}
+  </div>
+}
+
+function conversationHeading(title: string, firstQuestion?: string) {
+  const question = firstQuestion?.replace(/\s+/g, ' ').trim()
+  const automatic = question && title === Array.from(question).slice(0, 60).join('')
+  if (!automatic) return title
+  const status = question.match(/\bHTTP\s+[1-5]\d{2}\b/i)?.[0]
+  if (status) return status.toUpperCase()
+  const sample = examples.find((item) => item.question === question)
+  if (sample) return sample.label
+  const subject = question.replace(/^(?:подскажите[,\s]+)?(?:(?:что делать,? если|что нужно|как|почему)\s+)?/i, '').replace(/[?!.]+$/, '')
+  const short = subject.match(/^.{1,36}(?=\s|$)/u)?.[0] ?? subject.slice(0, 36)
+  return short ? short[0].toLocaleUpperCase() + short.slice(1) : 'Диалог'
 }
 
 type DeleteRequest = { type: 'conversation'; item: Conversation } | { type: 'document'; item: Document } | { type: 'profile'; item: OwnProfile }
 
-function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onPasswordChanged }: {
-  session: Session | null; dark: boolean; onTheme: () => void; onSignIn: () => void
+function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onExpired, onPasswordChanged }: {
+  session: Session | null; authOpen: boolean; dark: boolean; onTheme: () => void; onSignIn: (reason?: string) => void
   onSignOut: () => void; onExpired: () => void
   onPasswordChanged: (token: string) => void
 }) {
   const state = useWorkspace(session, onExpired)
   const {
-    active, documents, error, resourceError, loadingResources, history, profiles, ownProfiles, loadingConversation,
-    messages, scope, stage, steps, streaming, newConversation, openConversation, refresh, report, send, stop, updateConversation,
+    active, documents, error, resourceError, loadingResources, history, profiles, ownProfiles, loadingConversation, unavailable,
+    messages, scope, stage, steps, streaming, newConversation, openConversation, refresh, report, send, stop, updateConversation, demoDetails,
     setError, setScope, setDocuments, setHistory, setOwnProfiles,
   } = state
   const desktopNav = useMedia('(min-width: 760px)')
@@ -148,6 +289,7 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
   const signedIn = Boolean(session)
   const token = session?.token
   const [page, setPage] = useState<Page>(() => currentPage(signedIn))
+  const [linkedAnswer, setLinkedAnswer] = useState(() => readChatLink(locationPath())?.answerId)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem(sidebarKey) === 'true')
   const [account, setAccount] = useState<Account | null>(null)
   const [accountError, setAccountError] = useState('')
@@ -155,9 +297,13 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
   const [drawer, setDrawer] = useState<'nav' | 'materials' | null>(null)
   const [panelVisible, setPanelVisible] = useState(true)
   const [panelTab, setPanelTab] = useState<Panel>('documents')
-  const [tool, setTool] = useState<{ kind: 'pdf'; source: Source } | { kind: 'draft'; key: string; value: string } | null>(null)
-  const [selectedSource, setSelectedSource] = useState<{ id: string; number?: number; revision: number } | null>(null)
-  const [draft, setDraft] = useState('')
+  const [tool, setTool] = useState<{ kind: 'pdf'; documentId: string; source: Source }
+    | { kind: 'draft'; key: string; value: string; saved: boolean }
+    | { kind: 'source'; documentId: string; title: string; chunkId?: string; excerpt?: string } | null>(null)
+  const [previewedDocument, setPreviewedDocument] = useState<Document | null>(null)
+  const [selectedSource, setSelectedSource] = useState<{ id: string; number?: number; revision: number; origin?: CitationOrigin } | null>(null)
+  const questionKey = `documind-question:${session?.email ?? 'demo'}`
+  const [draft, setDraft] = useState(() => readTab(questionKey) ?? '')
   const [editing, setEditing] = useState<Message | null>(null)
   const [historySearch, setHistorySearch] = useState(false)
   const [renaming, setRenaming] = useState<Conversation | null>(null)
@@ -168,21 +314,62 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
   const textarea = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
+  const panelOpenButton = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  const panelReturnFocus = useRef(false)
+  const panelOpenFromButton = useRef(false)
+  const toolFocus = useRef(false)
+  const toolReturnFocus = useRef(false)
+  const drawerReturnFocus = useRef(false)
+  const incomingAnswerIndex = useRef<number | null>(null)
+  const materialsTrigger = useRef<(() => HTMLElement | null) | null>(null)
+  const inlineTrigger = useRef<(() => HTMLElement | null) | null>(null)
   const stickToEnd = useRef(true)
   const focusedAnswer = messages.find((item) => item.id === selectedSource?.id) ??
-    messages.findLast((item) => item.role === 'assistant' && item.citations.length > 0)
+    messages.findLast((item) => item.role === 'assistant' && !item.pending && item.citations.length > 0)
   const accountOpen = page === 'account'
   const latestQuestion = messages.findLast((item) => item.role === 'user')
+  const preview = documents.find((item) => item.id === previewedDocument?.id) ?? previewedDocument
+
+  useLayoutEffect(() => { saveTab(questionKey, draft) }, [draft, questionKey])
+
+  const syncLocation = useEffectEvent((initial: boolean) => {
+    if (currentAuthPage()) return
+    const next = currentPage(signedIn)
+    setPage(next)
+    setDrawer(null)
+    setPreviewedDocument(null)
+    if (next !== 'chat') return
+    const link = readChatLink(locationPath())
+    setLinkedAnswer(link?.answerId)
+    if (link?.private && !signedIn) return
+    if (link && (initial || link.id !== active?.id)) {
+      resetChatTools()
+      void openConversation(link.id)
+    } else if (!link && active) {
+      resetChatTools()
+      newConversation()
+    }
+  })
 
   useEffect(() => {
-    const handleBack = () => { setPage(currentPage(signedIn)); setDrawer(null) }
+    if (authOpen) return
+    const legacyKey = `documind-active:${session?.email ?? 'demo'}`
+    if (location.pathname === '/') {
+      const legacy = readTabJson<Conversation>(legacyKey)
+      const link = legacy && readChatLink(chatPath(legacy.id))
+      if (link && link.private === signedIn) window.history.replaceState(null, '', chatPath(link.id))
+    }
+    saveTab(legacyKey, 'null')
+    syncLocation(true)
+    const handleBack = () => syncLocation(false)
     window.addEventListener('popstate', handleBack)
     return () => window.removeEventListener('popstate', handleBack)
-  }, [signedIn])
+  }, [authOpen, session?.email, signedIn])
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return
+      if (currentAuthPage() || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return
       event.preventDefault()
       setDrawer(null)
       setHistorySearch(true)
@@ -213,13 +400,15 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
 
   useLayoutEffect(() => {
     const view = scrollArea.current
-    if (view && stickToEnd.current) view.scrollTop = view.scrollHeight
+    if (view && messages.length && stickToEnd.current) view.scrollTop = view.scrollHeight
   }, [messages, stage, page])
 
-  function navigate(next: Page) {
+  function navigate(next: Page, target?: string) {
     setDrawer(null)
     setPage(next)
-    if (location.pathname !== pagePaths[next]) window.history.pushState(null, '', pagePaths[next])
+    const destination = target ?? (next === 'chat' && active ? chatPath(active.id) : pagePaths[next])
+    if (locationPath() !== destination) window.history.pushState(null, '', destination)
+    setLinkedAnswer(readChatLink(destination)?.answerId)
   }
 
   function toggleSidebar() {
@@ -231,15 +420,26 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
   const copyError = () => setError('Браузер заблокировал копирование. Выделите текст и скопируйте вручную.')
   const exportError = () => setError('Не удалось подготовить файл. Попробуйте снова.')
 
-  function startNew() {
-    navigate('chat')
-    newConversation()
-    setDraft('')
+  function resetChatTools() {
+    incomingAnswerIndex.current = null
     setEditing(null)
     setTool(null)
     setSelectedSource(null)
     setPanelTab('documents')
     stickToEnd.current = true
+  }
+
+  function revealIncomingAnswer(element: HTMLElement, index: number) {
+    if (incomingAnswerIndex.current !== index) return
+    incomingAnswerIndex.current = null
+    element.classList.add('incoming-answer')
+  }
+
+  function startNew() {
+    navigate('chat', pagePaths.chat)
+    newConversation()
+    setDraft('')
+    resetChatTools()
   }
 
   function open(item: Conversation) {
@@ -247,39 +447,91 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
       setDrawer(null)
       return
     }
-    navigate('chat')
+    navigate('chat', chatPath(item.id))
     setDraft('')
-    setEditing(null)
+    resetChatTools()
+    void openConversation(item.id)
+  }
+
+  function showSource(item: Message, number: number | undefined, trigger: HTMLElement, pointer = false) {
+    if (desktopPanel && number === undefined && selectedSource?.id === item.id && panelVisible && panelTab === 'sources' && !tool) {
+      setPanelTab('documents')
+      setSelectedSource(null)
+      return
+    }
+    if (!desktopPanel && selectedSource?.id === item.id && (number === undefined || selectedSource.number === number)) {
+      closeInlineSources()
+      return
+    }
+    const article = trigger.closest('.answer')
+    const citationIndex = article ? Array.from(article.querySelectorAll('.citation')).indexOf(trigger) : -1
+    if (!desktopPanel) inlineTrigger.current = () => trigger.isConnected ? trigger
+      : article?.querySelectorAll<HTMLElement>('.citation').item(citationIndex) ?? null
     setTool(null)
+    const bounds = pointer && desktopPanel && panelVisible && !tool ? trigger.getBoundingClientRect() : null
+    const origin = bounds ? { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 } : undefined
+    setSelectedSource((previous) => ({ id: item.id, number: number ?? item.citations[0]?.number, revision: (previous?.revision ?? 0) + 1, origin }))
+    if (desktopPanel) {
+      setPanelTab('sources')
+      setPanelVisible(true)
+    }
+  }
+
+  function selectCitation(item: Message, number: number) {
+    setSelectedSource((previous) => ({ id: item.id, number: previous?.id === item.id && previous.number === number ? undefined : number,
+      revision: (previous?.revision ?? 0) + 1 }))
+  }
+
+  function closeInlineSources() {
     setSelectedSource(null)
-    setPanelTab('documents')
-    stickToEnd.current = true
-    void openConversation(item)
+    const findTrigger = inlineTrigger.current
+    inlineTrigger.current = null
+    requestAnimationFrame(() => findTrigger?.()?.focus({ preventScroll: true }))
   }
 
-  function showSource(item: Message, number?: number) {
+  function closePanel() {
+    panelReturnFocus.current = true
+    setPanelVisible(false)
+  }
+
+  function closeMaterials() {
+    drawerReturnFocus.current = true
+    setDrawer(null)
     setTool(null)
-    setSelectedSource((previous) => ({ id: item.id, number, revision: (previous?.revision ?? 0) + 1 }))
-    setPanelTab('sources')
-    if (desktopPanel) setPanelVisible(true)
-    else setDrawer('materials')
   }
 
-  function showTool(next: NonNullable<typeof tool>) {
+  function showTool(next: NonNullable<typeof tool>, trigger?: HTMLElement | null) {
+    toolFocus.current = true
     setTool(next)
     if (desktopPanel) setPanelVisible(true)
-    else setDrawer('materials')
+    else {
+      if (trigger && drawer !== 'materials') materialsTrigger.current = () => trigger.isConnected ? trigger : null
+      setDrawer('materials')
+    }
   }
 
-  function openDraft(item: Message) {
+  function openDraft(item: Message, trigger: HTMLElement | null) {
     const key = `documind-draft:${session?.email ?? 'demo'}:${item.id}`
-    let value = answerMarkdown(item)
-    try { value = sessionStorage.getItem(key) ?? value } catch { /* The editor works with storage disabled. */ }
-    showTool({ kind: 'draft', key, value })
+    const value = readTab(key) ?? answerMarkdown(item)
+    showTool({ kind: 'draft', key, value, saved: saveTab(key, value) }, trigger)
+  }
+
+  function openSource(item: Source, excerpt: string | undefined, trigger: HTMLButtonElement) {
+    const documentId = item.document_id
+    if (!documentId) return
+    const pdf = token && (item.page_number || documents.some((document) =>
+      document.id === documentId && document.original_filename?.toLowerCase().endsWith('.pdf')))
+    if (pdf) showTool({ kind: 'pdf', documentId, source: item }, trigger)
+    else if (item.chunk_id || !token) showTool({ kind: 'source', documentId, chunkId: item.chunk_id ?? undefined, title: item.document_title, excerpt }, trigger)
+    else setError('Исходный фрагмент недоступен. Цитата сохранена в диалоге.')
+  }
+
+  function openDemoDocument(item: Document) {
+    showTool({ kind: 'source', documentId: item.id, title: item.title })
   }
 
   function chooseFiles() {
-    if (!session) { setDrawer(null); onSignIn(); return }
+    if (!session) { setDrawer(null); onSignIn('Войдите, чтобы загрузить свой документ и задать по нему вопрос.'); return }
     fileInput.current?.click()
   }
 
@@ -308,11 +560,12 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
     } finally { setUploading(false) }
   }
 
-  function submit(question: string, action?: TurnAction) {
-    if (!question.trim() || loadingConversation || streaming) return
+  function submit(question: string, action?: TurnAction, newScope?: Scope) {
+    if (!question.trim() || loadingConversation || streaming || unavailable) return
+    incomingAnswerIndex.current = messages.length + (action?.mode === 'retry' ? 0 : 1)
     stickToEnd.current = true
     if (action?.mode !== 'retry') {
-      setDraft('')
+      if (draft.trim() === question.trim() || editing) setDraft('')
       setEditing(null)
     }
     setSelectedSource(null)
@@ -320,7 +573,15 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
       if (action?.mode === 'retry') return
       setDraft((current) => current || question)
       if (action?.mode === 'edit') setEditing(action.message)
-    }, action)
+    }, (id) => navigate('chat', chatPath(id)), action, newScope)
+  }
+
+  function searchAll(item: Message) {
+    const question = messages.find((message) => message.id === item.reply_to)
+    if (!question) return
+    const all: Scope = { mode: 'documents', ids: [] }
+    setScope(all)
+    submit(question.content, undefined, all)
   }
 
   function editQuestion(item: Message) {
@@ -356,46 +617,97 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
   }
 
   const compactSidebar = desktopNav && sidebarCollapsed
+  const activeLabel = active ? conversationHeading(active.title, messages.find((item) => item.role === 'user')?.content) : undefined
   const sidebar = <Sidebar page={page} history={history} activeId={active?.id} session={session}
-    displayName={account?.display_name} compact={compactSidebar}
+    displayName={account?.display_name} compact={compactSidebar} activeLabel={activeLabel}
     loading={loadingResources} onPage={navigate} onNew={startNew} onOpen={open}
     onDelete={(item) => { setDrawer(null); setDeleting({ type: 'conversation', item }) }}
     onSearch={() => { setDrawer(null); setHistorySearch(true) }}
     onPin={(item) => { void updateConversation(item, { pinned: !item.pinned }).catch(report) }}
     onRename={(item) => { setDrawer(null); setRenaming(item) }}
     onAccount={() => { setDrawer(null); if (session) navigate('account'); else onSignIn() }} />
-  const materials = (inDrawer: boolean) => tool ? <WorkspaceTool
-    title={tool.kind === 'pdf' ? tool.source.document_title : 'Черновик'} drawer={inDrawer}
-    onBack={() => setTool(null)} onClose={() => setPanelVisible(false)}>
-    {tool.kind === 'draft' ? <Suspense fallback={<p className="workspace-tool-foot" role="status">Открываю черновик…</p>}>
-      <DraftEditor key={tool.key} value={tool.value} onError={exportError} onChange={(value) => {
-      setTool({ ...tool, value })
-      try { sessionStorage.setItem(tool.key, value) } catch { /* Keep the unsaved draft in memory. */ }
-      }} />
-    </Suspense> : token && <Suspense fallback={<p className="workspace-tool-foot" role="status">Открываю PDF…</p>}>
-      <PdfViewer key={`${tool.source.document_id}-${tool.source.page_number ?? tool.source.number}`}
-        token={token} source={tool.source} onExpired={onExpired} />
-    </Suspense>}
-  </WorkspaceTool> : <Materials tab={panelTab} onTab={setPanelTab} documents={documents}
-    sources={focusedAnswer?.citations ?? []} current={focusedAnswer?.id === selectedSource?.id ? selectedSource?.number : undefined}
-    focusVersion={selectedSource?.revision}
-    onFocus={(number) => {
-      if (focusedAnswer) setSelectedSource((previous) => ({
-        id: focusedAnswer.id,
-        number: previous?.id === focusedAnswer.id && previous.number === number ? undefined : number,
-        revision: (previous?.revision ?? 0) + 1,
-      }))
-    }} onLibrary={() => navigate('library')} onUpload={chooseFiles}
-    onPdf={(source) => showTool({ kind: 'pdf', source })}
-    onExample={() => { open(demoHistory[0]); setPanelTab('sources') }}
-    onClose={() => { if (inDrawer) setDrawer(null); else setPanelVisible(false) }} demo={!session} drawer={inDrawer} />
+  const panelStageKey = tool
+    ? tool.kind === 'pdf' ? `pdf:${tool.documentId}:${tool.source.page_number ?? ''}`
+      : tool.kind === 'source' ? `source:${tool.documentId}:${tool.chunkId ?? ''}`
+        : `draft:${tool.key}`
+    : 'materials'
+  const materials = (inDrawer: boolean) => <div className={`panel-stage${tool ? ' panel-stage-tool' : ''}`}
+    key={panelStageKey} data-origin={tool ? 'right' : 'left'}>
+    {tool ? <WorkspaceTool
+      title={tool.kind === 'pdf' ? tool.source.document_title : tool.kind === 'source' ? tool.title : 'Черновик'} drawer={inDrawer}
+      onBack={() => {
+        if (inDrawer && selectedSource) closeMaterials()
+        else {
+          toolReturnFocus.current = true
+          setTool(null)
+        }
+      }} onClose={closePanel}>
+      <AsyncContent key={tool.kind} label="Не удалось открыть рабочие материалы.">
+        {tool.kind === 'draft' ? <Suspense fallback={<p className="workspace-tool-foot" role="status">Открываю черновик…</p>}>
+          <DraftEditor key={tool.key} value={tool.value} saved={tool.saved} onError={exportError} onChange={(value) => {
+            setTool({ ...tool, value, saved: saveTab(tool.key, value) })
+          }} />
+        </Suspense> : tool.kind === 'source' ? <SourceReader key={`${tool.documentId}:${tool.chunkId ?? ''}`}
+          documentId={tool.documentId} chunkId={tool.chunkId} excerpt={tool.excerpt} token={token} onExpired={onExpired} />
+          : token && <Suspense fallback={<p className="workspace-tool-foot" role="status">Открываю PDF…</p>}>
+            <PdfViewer key={`${tool.documentId}-${tool.source.page_number ?? tool.source.number}`}
+              token={token} documentId={tool.documentId} citation={tool.source} onExpired={onExpired} />
+          </Suspense>}
+      </AsyncContent>
+    </WorkspaceTool> : <Materials tab={panelTab} onTab={setPanelTab} documents={documents} loading={loadingResources}
+      sources={focusedAnswer?.citations ?? []} current={focusedAnswer?.id === selectedSource?.id ? selectedSource?.number : undefined}
+      answer={focusedAnswer?.content ?? ''} focusVersion={selectedSource?.revision}
+      onFocus={(number) => { if (focusedAnswer) selectCitation(focusedAnswer, number) }}
+      onLibrary={() => navigate('library')} onUpload={chooseFiles}
+      onSource={openSource} onDemoDocument={openDemoDocument}
+      onClose={() => { if (inDrawer) closeMaterials(); else closePanel() }} demo={!session} drawer={inDrawer} />}
+  </div>
 
   const heading = page === 'chat' ? active?.title ?? 'Диалоги'
-    : { library: 'Библиотека', profiles: 'Веб-профили', account: 'Профиль' }[page]
+    : { library: 'Библиотека', profiles: 'Сайты для поиска', account: 'Профиль' }[page]
+  const headerTitle = page === 'chat' ? activeLabel ?? heading : heading
   const showAside = page === 'chat' && desktopPanel && panelVisible
   const showingError = error || resourceError
+  const atStart = page === 'chat' && !loadingConversation && !messages.length && !active
 
-  return <div className={`workspace${showAside ? ' with-materials' : ''}${compactSidebar ? ' with-compact-sidebar' : ''}${tool ? ' with-tool' : ''}`}>
+  useEffect(() => {
+    if (showAside && panelOpenFromButton.current) {
+      panelOpenFromButton.current = false
+      const content = panel.current?.querySelector<HTMLElement>('.right-panel-surface button:not([disabled])')
+      if (content) content.focus({ preventScroll: true })
+      else panel.current?.focus({ preventScroll: true })
+      return
+    }
+    if (showAside || !panelReturnFocus.current) return
+    panelReturnFocus.current = false
+    panelOpenButton.current?.focus({ preventScroll: true })
+  }, [showAside])
+
+  useEffect(() => {
+    if (!tool || !toolFocus.current) return
+    const target = panel.current?.querySelector<HTMLElement>('.workspace-tool-head button')
+      ?? document.querySelector<HTMLElement>('.drawer-right .workspace-tool-head button')
+    if (!target) return
+    toolFocus.current = false
+    target.focus({ preventScroll: true })
+  }, [tool, showAside])
+
+  useEffect(() => {
+    if (tool || !toolReturnFocus.current) return
+    toolReturnFocus.current = false
+    if (showAside) {
+      if (selectedSource) return
+      const target = panel.current?.querySelector<HTMLElement>('.panel-title .icon-button, .panel-tabs button')
+      target?.focus({ preventScroll: true })
+      return
+    }
+    if (drawer === 'materials') {
+      const target = document.querySelector<HTMLElement>('.drawer-right .dialog-heading .icon-button')
+      target?.focus({ preventScroll: true })
+    }
+  }, [tool, showAside, selectedSource, drawer])
+
+  return <div className={`workspace${showAside ? ' with-materials' : ''}${compactSidebar ? ' with-compact-sidebar' : ''}${tool && showAside ? ' with-tool' : ''}`}>
     <a className="skip-link" href="#workspace-main">К содержимому</a>
     {desktopNav && <aside id="workspace-sidebar" className="sidebar">{sidebar}</aside>}
     <header className="topbar">
@@ -406,21 +718,31 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
           {sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
         </button> : <button className="icon-button mobile-nav" type="button" aria-label="Открыть меню" onClick={() => setDrawer('nav')}><Menu size={22} /></button>}
         <div className="breadcrumb"><BookOpen size={17} strokeWidth={1.75} /><span className="breadcrumb-root">Рабочее пространство</span>
-          <ChevronRight className="breadcrumb-separator" size={14} /><strong title={heading}>{heading}</strong></div>
+          <ChevronRight className="breadcrumb-separator" size={14} /><strong title={headerTitle}>{headerTitle}</strong></div>
       </div>
       <div className="topbar-actions">
         {!session && <span className="demo-label"><span />Демо</span>}
-        {page === 'chat' && messages.some((item) => !item.pending) && <ExportMenu title={heading}
-          markdown={transcriptMarkdown(heading, messages)} label="Скачать диалог" iconOnly onError={exportError} />}
+        {page === 'chat' && active?.created_at && !unavailable && <ExportMenu title={heading}
+          markdown={messages.some((item) => !item.pending) ? transcriptMarkdown(heading, messages) : ''}
+          label="Действия с диалогом" iconOnly onError={exportError}
+          permalink={{ url: location.origin + chatPath(active.id), label: 'Копировать ссылку на диалог', onError: copyError }} />}
         <button className="icon-button" type="button" onClick={onTheme}
           title={dark ? 'Светлая тема' : 'Тёмная тема'} aria-label={dark ? 'Включить светлую тему' : 'Включить тёмную тему'}>
           {dark ? <Sun size={19} /> : <Moon size={18} />}
         </button>
-        {page === 'chat' && !showAside && <button className="icon-button" type="button" aria-label="Открыть рабочие материалы"
-          onClick={() => { if (desktopPanel) setPanelVisible(true); else setDrawer('materials') }}><PanelRightOpen size={20} /></button>}
+        {page === 'chat' && !showAside && <button ref={panelOpenButton} className="icon-button" type="button" aria-label="Открыть рабочие материалы"
+          onClick={(event) => {
+            if (desktopPanel) { panelOpenFromButton.current = true; setPanelVisible(true) }
+            else {
+              const opener = event.currentTarget
+              materialsTrigger.current = () => opener
+              setDrawer('materials')
+            }
+          }}><PanelRightOpen size={20} /></button>}
+        {!session && <button className="button secondary guest-login" type="button" onClick={() => onSignIn()}>Войти</button>}
       </div>
     </header>
-    <main id="workspace-main" tabIndex={-1} className={`main ${page === 'chat' ? 'chat-main' : 'manage-main'}`}>
+    <main id="workspace-main" tabIndex={-1} className={`main ${page === 'chat' ? 'chat-main' : 'manage-main'}${atStart ? ' chat-start' : ''}`}>
       {showingError && <div className="app-alert" role="alert">
         <CircleAlert size={18} /><span>{showingError}</span>
         {!error && <button className="text-button" type="button" onClick={() => void refresh()}>Повторить</button>}
@@ -430,55 +752,78 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
           </button>}
         {error && <button className="icon-button" type="button" onClick={() => setError('')} aria-label="Скрыть сообщение"><X size={16} /></button>}
       </div>}
+      <div className={`page-view page-view-${page}`} key={page}>
       {page === 'chat' && <>
         <div ref={scrollArea} className="chat-scroll" onScroll={(event) => {
           const view = event.currentTarget
           stickToEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 110
         }}>
           {loadingConversation ? <p className="chat-status" role="status"><LoaderCircle className="spin" size={19} /> Загружаю диалог…</p>
-            : !messages.length && !active ? <Welcome demo={!session} loading={loadingResources} ready={documents.some((item) => item.status === 'ready')}
-              onQuestion={submit} onUpload={chooseFiles} />
+            : atStart ? (!authOpen && <Welcome />)
             : <div className="transcript">
               <h1 className="sr-only">{heading}</h1>
               {!messages.length && <p className="chat-status">
                 <History size={19} />{error ? 'Откройте диалог повторно из истории.' : 'Задайте первый вопрос в этом диалоге.'}
               </p>}
-              {messages.map((item) => item.role === 'user' ? <div className="user-message" key={item.id}>
-                <div className="prompt-heading"><span>{item.reply_to ? 'Вы · изменённый вопрос' : 'Вы'}</span>
-                  <div className="prompt-actions">
-                  {latestQuestion?.id === item.id && <>
-                    <button className="icon-button" type="button" disabled={streaming} title="Изменить вопрос"
-                      aria-label="Изменить вопрос" onClick={() => editQuestion(item)}><Pencil size={15} /></button>
-                    <button className="icon-button" type="button" disabled={streaming} title="Повторить запрос"
-                      aria-label="Повторить запрос" onClick={() => submit(item.content, { mode: 'retry', message: item })}><RotateCcw size={15} /></button>
-                  </>}
-                  <CopyButton value={item.content} label="Копировать промпт" iconOnly onError={copyError} />
+              {messages.map((item, index) => {
+                if (item.role === 'user') return <div className="user-message" key={item.id}>
+                  <div className="prompt-heading"><span>{item.reply_to ? 'Вы · изменённый вопрос' : 'Вы'}</span>
+                    <div className="prompt-actions">
+                      {latestQuestion?.id === item.id && <>
+                        <button className="icon-button" type="button" disabled={streaming} title="Изменить вопрос"
+                          aria-label="Изменить вопрос" onClick={() => editQuestion(item)}><Pencil size={15} /></button>
+                        <button className="icon-button" type="button" disabled={streaming} title="Повторить запрос"
+                          aria-label="Повторить запрос" onClick={() => submit(item.content, { mode: 'retry', message: item })}><RotateCcw size={15} /></button>
+                      </>}
+                      <CopyButton value={item.content} label="Копировать вопрос" iconOnly onError={copyError} />
+                    </div>
                   </div>
-                </div><p>{item.content}</p>
-              </div> : <Suspense key={item.id} fallback={<p className="thinking" role="status">Загружаю ответ…</p>}>
-                <Answer message={item} stage={stage} steps={steps}
-                  selectedCitation={panelTab === 'sources' && selectedSource?.id === item.id ? selectedSource.number : undefined}
-                  onCitation={(number) => showSource(item, number)} onSources={() => showSource(item)}
-                  onCopyError={copyError} onExportError={exportError} onDraft={() => openDraft(item)} />
-              </Suspense>)}
+                  <p>{item.content}</p>
+                </div>
+                const selection = selectedSource?.id === item.id ? selectedSource : null
+                const sourcesOpen = Boolean(selection && (!desktopPanel || (panelVisible && panelTab === 'sources' && !tool)))
+                const inlineSources = selection && !desktopPanel ? <section className="inline-citations" aria-label="Источники ответа"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') { event.preventDefault(); closeInlineSources() }
+                  }}>
+                  <div className="inline-citations-head"><h2>Источники</h2>
+                    <button className="icon-button" type="button" aria-label="Свернуть источники" onClick={closeInlineSources}><X size={18} aria-hidden /></button>
+                  </div>
+                  <CitationList sources={item.citations} answer={item.content} current={selection.number}
+                    focusVersion={selection.revision} demo={!session} onFocus={(number) => selectCitation(item, number)} onSource={openSource} />
+                </section> : undefined
+                return <AsyncContent key={item.id} label="Не удалось загрузить оформление ответа." text={item.content}>
+                  <Suspense fallback={<p className="thinking" role="status">Загружаю ответ…</p>}>
+                    <Answer message={item} stage={stage} steps={steps} inlineSources={inlineSources}
+                      onFirstText={(element) => revealIncomingAnswer(element, index)}
+                      linked={linkedAnswer === item.id}
+                      permalink={active ? location.origin + chatPath(active.id, item.id) : undefined}
+                      selectedCitation={sourcesOpen ? selection?.number : undefined} sourcesOpen={sourcesOpen}
+                      onCitation={(number, trigger, pointer) => showSource(item, number, trigger, pointer)} onSources={(trigger) => showSource(item, undefined, trigger)}
+                      onCopyError={copyError} onExportError={exportError} onDraft={(trigger) => openDraft(item, trigger)}
+                      onSearchAll={!streaming && item.reply_to && item.content.trim() === filteredAnswer ? () => searchAll(item) : undefined} />
+                  </Suspense>
+                </AsyncContent>
+              })}
             </div>}
         </div>
         <div className="composer-wrap">
+          {atStart && <StarterActions demo={!session} ready={documents.some((item) => item.status === 'ready')}
+            onQuestion={submit} onUpload={chooseFiles} />}
           {editing && <div className="edit-prompt"><span><Pencil size={15} />Редактирование последнего вопроса</span>
             <button type="button" className="text-button" onClick={() => { setEditing(null); setDraft('') }}>Отмена</button>
           </div>}
           <Composer draft={draft} onDraft={setDraft}
             onSend={() => submit(draft, editing ? { mode: 'edit', message: editing } : undefined)} onStop={stop} onUpload={chooseFiles}
             onSignIn={onSignIn} scope={scope} onScope={setScope} documents={documents} profiles={profiles}
-            ownProfiles={ownProfiles} demo={!session} streaming={streaming} disabled={loadingConversation} input={textarea} />
-          <p className="composer-note">{session ? 'Проверяйте важные детали по цитатам.' : 'В демо поиск идёт по трём примерам документов.'}</p>
+            ownProfiles={ownProfiles} demo={!session} streaming={streaming} disabled={loadingConversation || unavailable} input={textarea} />
         </div>
       </>}
       {page === 'library' && <LibraryPage documents={documents} demo={!session} uploading={uploading}
         loading={loadingResources} onUpload={chooseFiles} onFiles={(files) => void uploadFiles(files)}
-        onDelete={(item) => setDeleting({ type: 'document', item })} />}
+        onDelete={(item) => setDeleting({ type: 'document', item })} onOpen={setPreviewedDocument} />}
       {page === 'profiles' && <ProfilesPage presets={profiles} own={ownProfiles} demo={!session}
-        onNew={() => { if (session) setProfileEdit({ item: null }); else onSignIn() }}
+        onNew={() => { if (session) setProfileEdit({ item: null }); else onSignIn('Войдите, чтобы создать свой список сайтов.') }}
         onEdit={(item) => setProfileEdit({ item })} onDelete={(item) => setDeleting({ type: 'profile', item })}
         onUse={(profile, personal) => {
           navigate('chat')
@@ -488,18 +833,34 @@ function Workspace({ session, dark, onTheme, onSignIn, onSignOut, onExpired, onP
       {page === 'account' && token && <AccountPage account={account} loadError={accountError} token={token}
         retry={() => setAccountRetry((previous) => previous + 1)} onAccount={setAccount} onPasswordChanged={onPasswordChanged}
         onExpired={onExpired} onSignOut={() => { navigate('chat'); onSignOut() }} />}
+      </div>
     </main>
-    {showAside && <aside className="right-panel" aria-label="Рабочие материалы">{materials(false)}</aside>}
-    {drawer === 'nav' && !desktopNav && <Dialog title="Меню" className="drawer drawer-left" onClose={() => setDrawer(null)}>{sidebar}</Dialog>}
-    {drawer === 'materials' && !desktopPanel && <Dialog title="Рабочие материалы" className={`drawer drawer-right${tool ? ' drawer-tool' : ''}`}
-      onClose={() => setDrawer(null)}>{materials(true)}</Dialog>}
+    {desktopPanel && <aside ref={panel} tabIndex={-1} className={`right-panel${showAside ? ' is-open' : ''}`} aria-label="Рабочие материалы"
+      aria-hidden={!showAside} inert={!showAside}>
+      <div className="right-panel-surface">{materials(false)}</div>
+    </aside>}
+    <CitationFlight origin={selectedSource?.origin} number={selectedSource?.number} />
+    {!desktopNav && <Dialog open={drawer === 'nav'} title="Меню" className="drawer drawer-left" onClose={() => setDrawer(null)}>{sidebar}</Dialog>}
+    {!desktopPanel && <Dialog open={drawer === 'materials'} title="Рабочие материалы"
+      className={`drawer drawer-right${tool ? ' drawer-tool' : ''}`}
+      onClose={closeMaterials} onClosed={() => {
+        const restore = drawerReturnFocus.current
+        drawerReturnFocus.current = false
+        const findTrigger = materialsTrigger.current
+        materialsTrigger.current = null
+        if (restore) findTrigger?.()?.focus({ preventScroll: true })
+      }}>{materials(true)}</Dialog>}
+    {preview && <Dialog title={preview.title} className="document-preview" onClose={() => setPreviewedDocument(null)}>
+      {token ? <LibraryReader key={preview.id} document={preview} token={token} onExpired={onExpired} />
+        : <SourceReader key={preview.id} documentId={preview.id} onExpired={onExpired} />}
+    </Dialog>}
     <input className="sr-only" type="file" ref={fileInput} tabIndex={-1} aria-label="Выбрать файлы"
       accept=".pdf,.md,.markdown,.txt" multiple onChange={(event) => {
         void uploadFiles(Array.from(event.target.files ?? []))
         event.target.value = ''
       }} />
     <div className="toast-region" role="status">{notice && <span>{notice}</span>}</div>
-    {historySearch && <HistorySearch token={token} history={history} onClose={() => setHistorySearch(false)}
+    {historySearch && <HistorySearch token={token} history={history} demoDetails={demoDetails} onClose={() => setHistorySearch(false)}
       onOpen={open} onError={report} />}
     {renaming && <RenameDialog item={renaming} onClose={() => setRenaming(null)} onSave={async (title) => {
       try { await updateConversation(renaming, { title }) }

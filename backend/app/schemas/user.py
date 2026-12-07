@@ -52,6 +52,7 @@ class AccountRead(UserRead):
     display_name: str | None
     uploaded_files: int
     library_documents: int
+    has_password: bool
 
 
 class AccountUpdate(BaseModel):
@@ -65,3 +66,12 @@ class PasswordChange(BaseModel):
 
     current_password: str = Field(min_length=1, max_length=72)
     new_password: NewPassword
+
+
+class PasswordResetRequest(BaseModel):
+    email: LowerEmail
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(min_length=1, max_length=2048)
+    password: NewPassword

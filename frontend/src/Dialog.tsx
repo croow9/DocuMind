@@ -1,21 +1,45 @@
-import { BookOpen, LoaderCircle, X } from 'lucide-react'
+import { LoaderCircle, X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { api, errorText } from './api'
-import type { OwnProfile, ProfileInput, Session } from './api'
+import { errorText } from './api'
+import type { OwnProfile, ProfileInput } from './api'
 
-export function Dialog({ title, children, onClose, className = '' }: {
-  title: string; children: ReactNode; onClose: () => void; className?: string
+export function Dialog({ title, children, onClose, className = '', open = true, onClosed }: {
+  title: string; children: ReactNode; onClose: () => void; className?: string; open?: boolean
+  onClosed?: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  const [mounted, setMounted] = useState(open)
+  const closed = useRef(onClosed)
+  closed.current = onClosed
+
+  useLayoutEffect(() => {
+    if (open) setMounted(true)
+  }, [open])
+
   useLayoutEffect(() => {
     const dialog = ref.current
-    dialog?.showModal()
-    return () => { dialog?.close() }
-  }, [])
+    if (!dialog || !mounted) return
+    if (open) {
+      if (!dialog.open) dialog.showModal()
+      return
+    }
+    // Keep the native top layer alive while the exit animation runs. Closing it
+    // immediately would remove the backdrop and leave no transition to play.
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const delay = reduced ? 0 : className.includes('drawer') ? 270 : 190
+    const timer = window.setTimeout(() => {
+      if (dialog.open) dialog.close()
+      setMounted(false)
+      closed.current?.()
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [open, mounted, className])
 
+  if (!mounted) return null
   return <dialog ref={ref} aria-labelledby={titleId} className={`dialog ${className}`}
+    data-state={open ? 'open' : 'closing'}
     onCancel={(event) => { event.preventDefault(); onClose() }}
     onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <div className="dialog-content">
@@ -26,56 +50,6 @@ export function Dialog({ title, children, onClose, className = '' }: {
       {children}
     </div>
   </dialog>
-}
-
-export function AuthDialog({ onClose, onSession, expired }: {
-  onClose: () => void; onSession: (session: Session) => void; expired: boolean
-}) {
-  const [register, setRegister] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const form = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const fields = new FormData(event.currentTarget)
-    const email = String(fields.get('email')).trim().toLowerCase()
-    const password = String(fields.get('password'))
-    if (register && new TextEncoder().encode(password).length > 72) {
-      setError('Используйте более короткий пароль. Максимальная длина — 72 байта.')
-      return
-    }
-    setBusy(true)
-    setError('')
-    try {
-      onSession(await (register ? api.register(email, password) : api.signIn(email, password)))
-    } catch (reason) {
-      setError(errorText(reason))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <Dialog title={register ? 'Создать аккаунт' : 'Войти в DocuMind'} onClose={() => { if (!busy) onClose() }}>
-    <div className="dialog-description"><span className="answer-mark"><BookOpen size={18} /></span>
-      <p>{expired ? 'Сессия истекла. Войдите снова, чтобы продолжить.' : 'Сохраняйте документы и возвращайтесь к своим диалогам.'}</p>
-    </div>
-    <form onSubmit={form} className="form-stack">
-      <label className="field">Электронная почта
-        <input type="email" name="email" required autoComplete="email" placeholder="name@example.com" autoFocus />
-      </label>
-      <label className="field">Пароль
-        <input type="password" name="password" required minLength={register ? 8 : undefined} maxLength={72}
-          autoComplete={register ? 'new-password' : 'current-password'} placeholder={register ? 'От 8 символов' : 'Введите пароль'} />
-      </label>
-      {error && <p className="error-text" role="alert">{error}</p>}
-      <button className="button primary wide" disabled={busy}>
-        {busy && <LoaderCircle className="spin" size={17} />}{register ? 'Зарегистрироваться' : 'Войти'}
-      </button>
-      <button type="button" className="text-button auth-switch" disabled={busy}
-        onClick={() => { setRegister(!register); setError('') }}>
-        {register ? 'У меня уже есть аккаунт' : 'Создать аккаунт'}
-      </button>
-    </form>
-  </Dialog>
 }
 
 export function ProfileDialog({ profile, onClose, onSave }: {

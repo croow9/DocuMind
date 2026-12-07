@@ -106,7 +106,8 @@ export function AccountPage({ account, loadError, token, retry, onAccount, onPas
       </section>
       <section className="account-settings" aria-labelledby="password-heading">
         <div className="account-section-title"><KeyRound size={19} aria-hidden /><h2 id="password-heading">Пароль</h2></div>
-        <form className="form-stack account-form" onSubmit={savePassword}>
+        {account.has_password === false ? <p className="muted small">Вы входите через Google или GitHub. Пароль меняется в настройках этого аккаунта.</p>
+          : <form className="form-stack account-form" onSubmit={savePassword}>
           <input type="text" name="username" autoComplete="username" value={account.email} readOnly hidden />
           <label className="field">Текущий пароль
             <input type="password" name="current" required autoComplete="current-password" maxLength={72} />
@@ -126,7 +127,7 @@ export function AccountPage({ account, loadError, token, retry, onAccount, onPas
             </button>
             {passwordNotice && <p className="form-notice" role="status"><Check size={17} aria-hidden />{passwordNotice}</p>}
           </div>
-        </form>
+        </form>}
       </section>
     </> : !loadError && <p className="chat-status" role="status"><LoaderCircle size={18} className="spin" />Загружаю профиль…</p>}
   </section>

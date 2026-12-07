@@ -28,3 +28,11 @@ class DocumentRead(BaseModel):
     chunk_count: int
     error: str | None
     created_at: datetime
+
+
+class SourceFragment(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    heading_path: str | None
+    content: str

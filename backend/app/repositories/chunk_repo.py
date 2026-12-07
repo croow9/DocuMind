@@ -4,6 +4,7 @@ from uuid import UUID
 from sqlalchemy import Select, cast, delete, func, select
 from sqlalchemy.dialects.postgresql import REGCONFIG
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.models import ChunkORM, DocumentORM
 from app.models.chunk import FTS_CONFIG
@@ -55,6 +56,39 @@ class ChunkRepository:
             delete(ChunkORM).where(ChunkORM.document_id == document_id)
         )
 
+    async def list_fragments(
+        self, document_id: UUID, limit: int, offset: int
+    ) -> Sequence[ChunkORM]:
+        result = await self.session.scalars(
+            select(ChunkORM)
+            .options(load_only(ChunkORM.id, ChunkORM.heading_path, ChunkORM.content))
+            .where(ChunkORM.document_id == document_id)
+            .order_by(ChunkORM.ordinal, ChunkORM.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        return result.all()
+
+    async def adjacent_fragments(
+        self, document_id: UUID, chunk_id: UUID
+    ) -> Sequence[ChunkORM]:
+        ordinal = (
+            select(ChunkORM.ordinal)
+            .where(ChunkORM.id == chunk_id, ChunkORM.document_id == document_id)
+            .correlate(None)
+            .scalar_subquery()
+        )
+        result = await self.session.scalars(
+            select(ChunkORM)
+            .options(load_only(ChunkORM.id, ChunkORM.heading_path, ChunkORM.content))
+            .where(
+                ChunkORM.document_id == document_id,
+                ChunkORM.ordinal.between(ordinal - 1, ordinal + 1),
+            )
+            .order_by(ChunkORM.ordinal, ChunkORM.id)
+        )
+        return result.all()
+
     async def search_by_vector(
         self,
         query_vector: list[float],
@@ -63,10 +97,12 @@ class ChunkRepository:
         limit: int,
     ) -> list[RetrievedChunk]:
         """Поиск по смыслу: чанки, чьи векторы ближе всего к вектору вопроса."""
+        distance = ChunkORM.embedding.cosine_distance(query_vector)
         query = (
             _searchable_chunks(owner_id, document_ids)
+            .add_columns((1.0 - distance).label("similarity"))
             # <=> в SQL: косинусное расстояние, 0 значит «то же направление»
-            .order_by(ChunkORM.embedding.cosine_distance(query_vector))
+            .order_by(distance)
             .limit(limit)
         )
         result = await self.session.execute(query)

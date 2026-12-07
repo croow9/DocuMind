@@ -101,17 +101,28 @@ class DocumentService:
         return await self.repo.list_for_owner(user.id, limit=limit, offset=offset)
 
     async def pdf_file(self, user: UserORM, document_id: UUID) -> Path:
+        return await self._preview_file(
+            user, document_id, {".pdf"}, "Документ не является PDF"
+        )
+
+    async def text_file(self, user: UserORM, document_id: UUID) -> Path:
+        return await self._preview_file(
+            user,
+            document_id,
+            {".txt", ".md", ".markdown"},
+            "Документ не является Markdown или TXT",
+        )
+
+    async def _preview_file(
+        self, user: UserORM, document_id: UUID, extensions: set[str], unsupported: str
+    ) -> Path:
         document = await self.get(user, document_id)
-        if (
-            document.source_type is not SourceType.UPLOAD
-            or Path(document.original_filename or "").suffix.lower() != ".pdf"
-        ):
-            raise HTTPException(
-                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Документ не является PDF"
-            )
-        path = document_file_path(document_id, ".pdf")
+        suffix = Path(document.original_filename or "").suffix.lower()
+        if document.source_type is not SourceType.UPLOAD or suffix not in extensions:
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, unsupported)
+        path = document_file_path(document_id, suffix)
         if not path.is_file():
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Файл PDF недоступен")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Исходный файл недоступен")
         return path
 
     async def delete(self, user: UserORM, document_id: UUID) -> None:

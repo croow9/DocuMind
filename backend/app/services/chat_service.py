@@ -16,6 +16,7 @@ from app.rag.llm import ChatClient, ChatMessage
 from app.rag.prompt import (
     MAX_HISTORY_MESSAGES,
     NO_ANSWER_TEXT,
+    NO_FILTERED_ANSWER_TEXT,
     NO_MIXED_ANSWER_TEXT,
     NO_WEB_ANSWER_TEXT,
     build_messages,
@@ -362,6 +363,7 @@ class ChatService:
                     history,
                     web=payload.web_search,
                     mixed=payload.include_documents,
+                    filtered=payload.document_ids is not None,
                 )
                 # aclosing: если читатель ушёл, поток LLM закрывается сразу,
                 # а не когда до него доберётся сборщик мусора
@@ -376,6 +378,8 @@ class ChatService:
                     if payload.include_documents
                     else NO_WEB_ANSWER_TEXT
                     if payload.web_search
+                    else NO_FILTERED_ANSWER_TEXT
+                    if payload.document_ids is not None
                     else NO_ANSWER_TEXT
                 )
                 parts.append(no_answer)

@@ -24,6 +24,16 @@ class UserRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_by_oauth_identity(
+        self, provider: str, subject: str
+    ) -> UserORM | None:
+        result = await self.session.execute(
+            select(UserORM).where(
+                UserORM.oauth_provider == provider, UserORM.oauth_subject == subject
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def create(self, user: UserORM) -> UserORM:
         self.session.add(user)
         await self.session.flush()

@@ -22,3 +22,4 @@ class RetrievedChunk(BaseModel):
     # адрес страницы; только у источников из интернета
     url: str | None = None
     page_number: int | None = None
+    similarity: float | None = None

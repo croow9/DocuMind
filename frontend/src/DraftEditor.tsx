@@ -4,8 +4,8 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ExportMenu } from './ExportMenu'
 
-export default function DraftEditor({ value, onChange, onError }: {
-  value: string; onChange: (value: string) => void; onError: () => void
+export default function DraftEditor({ value, onChange, onError, saved }: {
+  value: string; onChange: (value: string) => void; onError: () => void; saved: boolean
 }) {
   const [preview, setPreview] = useState(false)
   return <>
@@ -28,6 +28,7 @@ export default function DraftEditor({ value, onChange, onError }: {
       </div>
       : <textarea className="workspace-draft-input" value={value} onChange={(event) => onChange(event.target.value)}
         aria-label="Текст черновика" spellCheck={false} />}
-    <p className="workspace-tool-foot">Правки сохраняются в этой вкладке.</p>
+    <p className="workspace-tool-foot" role="status">{saved ? 'Правки сохраняются при обновлении этой вкладки.'
+      : 'Браузер не сохранил правки. Скачайте черновик перед обновлением.'}</p>
   </>
 }

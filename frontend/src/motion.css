@@ -1,0 +1,234 @@
+/* The folded sheets use the same numbered yellow tab as a source citation. */
+.welcome-hero { container-type: inline-size; }
+.archive-stack {
+  position: absolute;
+  right: 12%;
+  top: 50%;
+  width: 7em;
+  height: 8.3em;
+  font-size: clamp(12px, 2.2cqi, 17px);
+  transform: translateY(-50%);
+  pointer-events: none;
+  user-select: none;
+}
+.archive-leaf {
+  position: absolute;
+  inset: 0;
+  border: 1px solid #fff9;
+  border-radius: .2em .5em .35em .2em;
+  box-shadow: .1em .2em .45em #0c211f45, .35em .9em 1.5em #0c211f27;
+  transform-origin: 50% 88%;
+}
+.leaf-back { background: #bac8ad; transform: translate(-12%, 1%) rotate(-17deg); }
+.leaf-middle { background: #dce1cd; transform: translate(-6%, -1%) rotate(-6deg); }
+.leaf-front {
+  padding: .95em .85em;
+  color: #536959;
+  background: linear-gradient(110deg, #fffef2, #edecda);
+  transform: rotate(7deg);
+}
+.leaf-letterhead { display: flex; align-items: center; gap: .45em; }
+.leaf-letterhead svg { width: .95em; height: .95em; }
+.leaf-letterhead span { width: 1.65em; height: .19em; background: currentColor; border-radius: .1em; }
+.leaf-lines { display: grid; gap: .43em; margin-top: 1.12em; }
+.leaf-lines i { background: #a7afa0; height: .16em; border-radius: .06em; }
+.leaf-lines i:nth-child(2) { width: 85%; }
+.leaf-lines i:nth-child(3) { position: relative; isolation: isolate; width: 70%; background: #5a604d; }
+.leaf-lines i:nth-child(3)::before {
+  content: ''; position: absolute; z-index: -1; inset: -.17em -.16em;
+  background: var(--marker); border-radius: .1em; transform-origin: left;
+}
+.leaf-lines i:nth-child(3)::after { content: ''; position: absolute; inset: 0; background: #787449; }
+.leaf-lines i:last-child { width: 46%; }
+.leaf-reference {
+  position: absolute; right: -.68em; top: 52%; display: grid; place-items: center;
+  width: 1.5em; height: 1.52em; border-radius: .18em .3em .3em .18em;
+  color: var(--marker-ink); background: var(--marker); box-shadow: 0 .1em .18em #322e1a25;
+  font: 680 1em/1 'Onest Variable', sans-serif;
+}
+[data-theme='dark'] .leaf-front { background: linear-gradient(110deg, #e0e0d1, #c0c5b7); }
+[data-theme='dark'] .leaf-back { background: #718579; }
+[data-theme='dark'] .leaf-middle { background: #9da997; }
+@container (max-width: 500px) {
+  .archive-stack { right: 7%; font-size: 10px; }
+}
+@media (max-width: 759px) {
+  .archive-stack { right: 7%; font-size: 8px; }
+}
+@container (max-width: 335px) {
+  .archive-stack { display: none; }
+}
+
+.copy-glyph, .copy-label { display: inline-grid; align-items: center; }
+.copy-label { justify-items: start; }
+.copy-glyph > *, .copy-label > * { grid-area: 1 / 1; }
+.copy-glyph > :last-child, .copy-label > :last-child,
+[data-copied='true'] :is(.copy-glyph, .copy-label) > :first-child { opacity: 0; }
+[data-copied='true'] :is(.copy-glyph, .copy-label) > :last-child { opacity: 1; }
+.copy-glyph > :last-child { color: var(--action); }
+.reading-lines { display: grid; gap: 3px; width: 18px; color: var(--action); }
+.reading-lines i { height: 2px; background: currentColor; border-radius: 2px; transform-origin: left; }
+.reading-lines i:nth-child(2) { width: 76%; }
+.reading-lines i:last-child { width: 90%; }
+.citation-flight {
+  position: fixed; top: 0; left: 0; z-index: 4; pointer-events: none; opacity: 0;
+  offset-rotate: 0deg; display: grid; place-items: center; width: 21px; height: 21px;
+  border-radius: 6px; color: var(--marker-ink); background: var(--marker);
+  font-size: .75rem; font-weight: 700;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .welcome[data-intro='true'] .leaf-back { animation: file-back 620ms var(--ease-out) backwards; }
+  .welcome[data-intro='true'] .leaf-middle { animation: file-middle 620ms 40ms var(--ease-out) backwards; }
+  .welcome[data-intro='true'] .leaf-front { animation: file-front 620ms 80ms var(--ease-out) backwards; }
+  .welcome[data-intro='true'] .leaf-lines i:nth-child(3)::before { animation: paper-stroke 260ms 340ms var(--ease-out) backwards; }
+  .welcome[data-intro='true'] .leaf-reference { animation: tab-in 240ms 420ms var(--ease-out) backwards; }
+  .welcome[data-intro='true'] .hero-text, .auth-example { animation: settle-in 280ms var(--ease-out) backwards; }
+  @keyframes file-back { from { opacity: 0; transform: translate(3%, 14%) rotate(2deg); } }
+  @keyframes file-middle { from { opacity: 0; transform: translate(6%, 16%) rotate(4deg); } }
+  @keyframes file-front { from { opacity: 0; transform: translate(8%, 20%) rotate(1deg); } }
+  @keyframes tab-in { from { opacity: 0; transform: translateX(-65%); } }
+  @keyframes paper-stroke { from { transform: scaleX(.04); } }
+  @keyframes settle-in { from { opacity: .4; transform: translateY(6px); } }
+
+  /* Keep the passage legible while the marker crosses each wrapped line. */
+  .quote-full mark, .source-reader mark, .auth-example-source mark {
+    background-color: var(--marker-base, transparent);
+    background-image: linear-gradient(var(--marker), var(--marker));
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+    box-decoration-break: clone;
+    animation: mark-passage 250ms var(--ease-out) backwards;
+  }
+  [data-theme='dark'] { --marker-base: color-mix(in srgb, var(--marker) 68%, var(--surface)); }
+  .auth-example-source mark { animation-delay: 150ms; }
+  @keyframes mark-passage { from { background-size: 0% 100%; } }
+  .reading-lines i { animation: read-line 1.5s ease-in-out infinite; }
+  .reading-lines i:nth-child(2) { animation-delay: 180ms; }
+  .reading-lines i:last-child { animation-delay: 360ms; }
+  @keyframes read-line { 0%, 62%, 100% { opacity: .5; transform: scaleX(.68); } 32% { opacity: 1; transform: none; } }
+  .reading-stage, .incoming-answer { animation: stage-in 160ms var(--ease-out); }
+  @keyframes stage-in { from { opacity: .45; } }
+
+  .copy-glyph > *, .copy-label > * { transition: opacity 125ms ease, transform 160ms var(--ease-out); }
+  .copy-glyph > :last-child { transform: scale(.85); }
+  [data-copied='true'] .copy-glyph > :first-child { transform: translateY(-2px); }
+  [data-copied='true'] .copy-glyph > :last-child { transform: none; }
+  .send-button > svg, .scope-trigger > svg:last-child, .source-chevron { transition: transform 160ms var(--ease-out); }
+  .send-button:disabled > svg { transform: translateY(2px); }
+  .scope-trigger[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+  .panel-tabs { position: relative; }
+  .panel-tabs > button[aria-pressed='true'] { border-bottom-color: transparent; }
+  .panel-tabs::after {
+    content: ''; position: absolute; left: 0; bottom: 0; height: 2px; width: calc((100% - 9px) / 2);
+    background: var(--action); pointer-events: none; transition: transform 180ms var(--ease-out);
+  }
+  .panel-tabs:has(> button:last-child[aria-pressed='true'])::after { transform: translateX(calc(100% + 9px)); }
+
+  .export-options {
+    opacity: 0; transform: scale(.97); transform-origin: top right; pointer-events: none;
+    transition: opacity 125ms var(--ease-out), transform 150ms var(--ease-out),
+      display 150ms allow-discrete, overlay 150ms allow-discrete;
+  }
+  .export-options:popover-open { opacity: 1; transform: none; pointer-events: auto; }
+  .starter-menu { transform-origin: top left; }
+  @starting-style { .export-options:popover-open { opacity: 0; transform: scale(.97); } }
+  .scope-menu {
+    transform-origin: bottom left;
+    transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+    @starting-style { opacity: 0; transform: translateY(3px) scale(.98); }
+  }
+  .drawer-left { --drawer-from: -100%; }
+  .drawer-right { --drawer-from: 100%; }
+  .dialog {
+    opacity: 1; transform: none;
+    transition: opacity 170ms var(--ease-out), transform 170ms var(--ease-out);
+  }
+  .dialog[data-state='closing'] { opacity: 0; transform: scale(.975); pointer-events: none; }
+  .dialog::backdrop { transition: opacity 160ms var(--ease-out); }
+  .dialog[data-state='closing']::backdrop { opacity: 0; }
+  @starting-style {
+    .dialog[data-state='open'] { opacity: 0; transform: scale(.975); }
+    .dialog[data-state='open']::backdrop { opacity: 0; }
+  }
+  .drawer {
+    transform: translateX(var(--drawer-from)); opacity: 0; pointer-events: none;
+    transition: transform 240ms cubic-bezier(.32,.72,0,1), opacity 220ms var(--ease-out);
+  }
+  .drawer[data-state='open'] { transform: none; opacity: 1; pointer-events: auto; }
+  .drawer[data-state='closing'] { transform: translateX(var(--drawer-from)); opacity: 0; }
+  .drawer::backdrop {
+    opacity: 0; pointer-events: none;
+    transition: opacity 220ms var(--ease-out);
+  }
+  .drawer[data-state='open']::backdrop { opacity: 1; pointer-events: auto; }
+  .drawer[data-state='closing']::backdrop { opacity: 0; }
+  @starting-style {
+    .drawer[data-state='open'] { transform: translateX(var(--drawer-from)); opacity: 0; }
+    .drawer[data-state='open']::backdrop { opacity: 0; }
+  }
+
+  /* Keep section changes inside the stable shell: only the page surface moves. */
+  .workspace { transition: grid-template-columns 300ms var(--ease-out); }
+  .page-view { animation: page-enter 220ms var(--ease-out) both; }
+  @keyframes page-enter {
+    from { opacity: .58; transform: translateY(5px); }
+  }
+
+  /* The rail is laid out from fixed left paddings, so glyphs do not jump
+     while labels fade and the column narrows. */
+  .sidebar-label, .wordmark, .account-copy {
+    transition: max-width 260ms var(--ease-out), opacity 140ms var(--ease-out),
+      transform 190ms var(--ease-out), margin 260ms var(--ease-out), visibility 0s linear 0s;
+  }
+  .sidebar-compact .sidebar-label, .sidebar-compact .wordmark, .sidebar-compact .account-copy {
+    transform: translateX(-3px);
+    transition: max-width 260ms var(--ease-out), opacity 120ms var(--ease-out),
+      transform 190ms var(--ease-out), margin 260ms var(--ease-out), visibility 0s linear 150ms;
+  }
+  .brand, .new-chat, .account { transition: gap 260ms var(--ease-out); }
+  .main-nav button, .history li, .account, .panel-tabs > button {
+    transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+  }
+  .history h2, .history > p, .history > ul, .history-examples {
+    transition: opacity 140ms var(--ease-out), visibility 0s linear 0s;
+  }
+  .sidebar-compact .history h2, .sidebar-compact .history > p,
+  .sidebar-compact .history > ul, .sidebar-compact .history-examples {
+    transition: opacity 120ms var(--ease-out), visibility 0s linear 160ms;
+  }
+
+  /* The panel track and the surface move together. Closing mid-flight simply
+     reverses the same transition, so repeated clicks never leave a layer behind. */
+  .right-panel-surface {
+    transition: transform 260ms var(--ease-out), opacity 200ms var(--ease-out);
+    will-change: transform, opacity;
+  }
+  .panel-stage[data-origin='right'] { animation: panel-content-right 200ms var(--ease-out) both; }
+  .panel-stage[data-origin='left'] { animation: panel-content-left 200ms var(--ease-out) both; }
+  .drawer .panel-stage { animation: none; }
+  .drawer .panel-stage[data-origin='right'] { animation: panel-fade 170ms var(--ease-out) both; }
+  @keyframes panel-content-right {
+    from { opacity: .45; transform: translateX(9px); }
+  }
+  @keyframes panel-content-left {
+    from { opacity: .45; transform: translateX(-7px); }
+  }
+  /* Opacity only: the citation badge must land on a stationary source card. */
+  .panel-view[data-direction='right'] { animation: panel-fade 170ms var(--ease-out) both; }
+  .panel-view[data-direction='left'] { animation: panel-fade 170ms var(--ease-out) both; }
+  @keyframes panel-fade { from { opacity: .35; } }
+
+  .inline-sources-slot {
+    display: grid; grid-template-rows: 1fr; min-width: 0;
+    transition: grid-template-rows 190ms var(--ease-out), opacity 150ms var(--ease-out);
+  }
+  .inline-sources-slot.is-closing { grid-template-rows: 0fr; opacity: 0; }
+  .inline-sources-slot > * { min-height: 0; overflow: hidden; }
+  @starting-style {
+    .inline-sources-slot.is-open { grid-template-rows: 0fr; opacity: 0; }
+  }
+  .inline-sources-slot.is-open .inline-citations { animation: inline-sources-in 220ms var(--ease-out) both; }
+  .inline-sources-slot.is-closing .inline-citations { margin-top: 0; transition: margin-top 190ms var(--ease-out); }
+  @keyframes inline-sources-in { from { opacity: .3; transform: translateY(-5px); } }
+}

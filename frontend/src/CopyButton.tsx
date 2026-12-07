@@ -22,9 +22,12 @@ export function CopyButton({ value, label, onError, iconOnly = false, className 
   }
 
   const labelText = copied ? 'Скопировано' : label
-  return <button type="button" className={`${iconOnly ? 'icon-button' : 'button subtle'} copy-button ${className}`}
+  return <button type="button" className={`${iconOnly ? 'icon-button' : 'button subtle'} copy-button ${className}`} data-copied={copied}
     title={iconOnly ? labelText : undefined} onClick={copy} disabled={!value}>
-    {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
-    <span className={iconOnly ? 'sr-only' : undefined} aria-live="polite">{labelText}</span>
+    <span className="copy-glyph" aria-hidden="true"><Copy size={16} /><Check size={16} /></span>
+    {!iconOnly && <span className="copy-label" aria-hidden="true">
+      <span>{label}</span><span>Скопировано</span>
+    </span>}
+    <span className="sr-only" aria-live="polite">{labelText}</span>
   </button>
 }

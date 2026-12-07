@@ -1,5 +1,6 @@
-import { BookOpen, FilePenLine, LoaderCircle, Quote } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { BookOpen, Quote } from 'lucide-react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Root, PhrasingContent } from 'mdast'
@@ -28,14 +29,14 @@ function citationLinks(numbers: Set<number>) {
           continue
         }
         let offset = 0
-        for (const match of child.value.matchAll(/\[(\d+)\]/g)) {
+        for (const match of child.value.matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g)) {
           const index = match.index
-          if (!numbers.has(Number(match[1]))) continue
+          const references = match[1].split(',').map(Number).filter((number) => numbers.has(number))
+          if (!references.length) continue
           if (index > offset) updated.push({ type: 'text', value: child.value.slice(offset, index) })
-          updated.push({
-            type: 'link', url: `#cite-${match[1]}`,
-            children: [{ type: 'text', value: match[0] }],
-          })
+          for (const number of references) {
+            updated.push({ type: 'link', url: `#cite-${number}`, children: [{ type: 'text', value: `[${number}]` }] })
+          }
           offset = index + match[0].length
         }
         if (offset < child.value.length) updated.push({ type: 'text', value: child.value.slice(offset) })
@@ -56,7 +57,10 @@ function Progress({ stage, steps }: { stage: string; steps: string[] }) {
   const current = stage || 'Готовлю ответ…'
   const previous = steps.slice(0, -1)
   return <div className="stream-progress">
-    <div className="thinking" role="status"><LoaderCircle size={16} aria-hidden />{current}</div>
+    <div className="thinking" role="status">
+      <span className="reading-lines" aria-hidden="true"><i /><i /><i /></span>
+      <span key={current} className="reading-stage">{current}</span>
+    </div>
     <time aria-label="Время ожидания" dateTime={`PT${seconds}S`}>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</time>
     {previous.length > 0 && <details className="stream-history">
       <summary>Пройденные этапы</summary>
@@ -65,24 +69,60 @@ function Progress({ stage, steps }: { stage: string; steps: string[] }) {
   </div>
 }
 
-export default function Answer({ message, stage, steps, selectedCitation, onCitation, onSources, onCopyError, onExportError, onDraft }: {
+function InlineSourcesSlot({ children }: { children?: ReactNode }) {
+  const [visible, setVisible] = useState(Boolean(children))
+  const last = useRef<ReactNode>(children)
+  if (children) last.current = children
+  useEffect(() => {
+    if (children) { setVisible(true); return }
+    if (!visible) return
+    const timer = window.setTimeout(() => setVisible(false), 190)
+    return () => window.clearTimeout(timer)
+  }, [children, visible])
+  if (!visible || !last.current) return null
+  return <div className={`inline-sources-slot${children ? ' is-open' : ' is-closing'}`}
+    inert={children ? undefined : true}>
+    {last.current}
+  </div>
+}
+
+export default function Answer({ message, stage, steps, selectedCitation, sourcesOpen, inlineSources, onCitation, onSources, onCopyError, onExportError, onDraft, onSearchAll, onFirstText, permalink, linked }: {
   message: Message
   stage: string
   steps: string[]
   selectedCitation?: number
-  onCitation: (number: number) => void
-  onSources: () => void
+  sourcesOpen: boolean
+  inlineSources?: ReactNode
+  permalink?: string
+  linked?: boolean
+  onCitation: (number: number, trigger: HTMLButtonElement, pointer: boolean) => void
+  onSources: (trigger: HTMLButtonElement) => void
   onCopyError: () => void
   onExportError: () => void
-  onDraft: () => void
+  onDraft: (trigger: HTMLElement | null) => void
+  onFirstText: (element: HTMLElement) => void
+  onSearchAll?: () => void
 }) {
   const numbers = new Set(message.citations.map((source) => source.number))
+  const article = useRef<HTMLElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const hasText = Boolean(message.content)
+  const reveal = useEffectEvent(() => { if (body.current) onFirstText(body.current) })
+  useLayoutEffect(() => { if (hasText) reveal() }, [hasText])
+  useEffect(() => {
+    if (!linked) return
+    const frame = requestAnimationFrame(() => {
+      article.current?.focus({ preventScroll: true })
+      article.current?.scrollIntoView({ block: 'start' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [linked])
   return (
-    <article className="answer" aria-label="Ответ DocuMind">
+    <article id={`answer-${message.id}`} ref={article} tabIndex={-1} className="answer" aria-label="Ответ DocuMind">
       <div className="answer-author"><span className="answer-mark"><BookOpen size={16} aria-hidden /></span>DocuMind</div>
       {message.pending && <Progress stage={stage} steps={steps} />}
       {message.content ? (
-        <div className="markdown">
+        <div className="markdown" ref={body}>
           <Markdown
             remarkPlugins={[remarkGfm, citationLinks(numbers)]}
             components={{
@@ -91,7 +131,7 @@ export default function Answer({ message, stage, steps, selectedCitation, onCita
                 if (citation && numbers.has(Number(citation[1]))) return (
                   <button type="button" className="citation" aria-label={`Источник ${citation[1]}`}
                     aria-pressed={selectedCitation === Number(citation[1])}
-                    onClick={() => onCitation(Number(citation[1]))}>{citation[1]}</button>
+                    onClick={(event) => onCitation(Number(citation[1]), event.currentTarget, event.detail > 0)}>{citation[1]}</button>
                 )
                 return <a href={href} target="_blank" rel="noreferrer">{children}</a>
               },
@@ -118,18 +158,20 @@ export default function Answer({ message, stage, steps, selectedCitation, onCita
         </div>
       ) : null}
       {message.pending && message.content && <span className="streaming-cursor" aria-hidden />}
+      {onSearchAll && <button className="button secondary broaden-search" type="button" onClick={onSearchAll}>Искать по всем документам</button>}
       {!message.pending && (
         <div className="answer-actions">
-          <CopyButton value={message.content} label="Копировать весь ответ" onError={onCopyError} />
-          <ExportMenu title="Ответ DocuMind" markdown={answerMarkdown(message)} label="Скачать ответ" onError={onExportError} />
-          <button type="button" className="button subtle" onClick={onDraft}><FilePenLine size={16} />В черновик</button>
           {message.citations.length > 0 && (
-            <button type="button" className="button subtle" onClick={onSources}>
-              <Quote size={16} />{message.citations.length} {message.citations.length === 1 ? 'источник' : message.citations.length < 5 ? 'источника' : 'источников'}
+            <button type="button" className="button subtle" aria-expanded={sourcesOpen} onClick={(event) => onSources(event.currentTarget)}>
+              <Quote size={16} aria-hidden />Источники
             </button>
           )}
+          <CopyButton value={message.content} label="Копировать" onError={onCopyError} />
+          <ExportMenu title="Ответ DocuMind" markdown={answerMarkdown(message)} label="Ещё" onError={onExportError} onDraft={onDraft}
+            permalink={permalink ? { url: permalink, label: 'Копировать ссылку на ответ', onError: onCopyError } : undefined} />
         </div>
       )}
+      <InlineSourcesSlot>{inlineSources}</InlineSourcesSlot>
       {!message.pending && message.warning && <p className="answer-warning">{message.warning}</p>}
     </article>
   )

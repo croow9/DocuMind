@@ -33,7 +33,7 @@ class FakeAuthService:
     async def authenticate_user(self, email: str, password: str) -> str:
         if password != PASSWORD:
             raise HTTPException(
-                status.HTTP_401_UNAUTHORIZED, "Неверный email или пароль"
+                status.HTTP_401_UNAUTHORIZED, "Неверная почта или пароль"
             )
         return "token"
 

@@ -2,11 +2,11 @@ import { MessageSquare, Pin, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorText } from './api'
-import type { Conversation } from './api'
+import type { Conversation, Detail } from './api'
 import { Dialog } from './Dialog'
 
-export function HistorySearch({ token, history, onClose, onOpen, onError }: {
-  token?: string; history: Conversation[]; onClose: () => void
+export function HistorySearch({ token, history, demoDetails, onClose, onOpen, onError }: {
+  token?: string; history: Conversation[]; demoDetails: Detail[]; onClose: () => void
   onOpen: (item: Conversation) => void; onError: (reason: unknown) => void
 }) {
   const [query, setQuery] = useState('')
@@ -14,7 +14,9 @@ export function HistorySearch({ token, history, onClose, onOpen, onError }: {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const term = query.trim()
-  const items = !term ? history : token ? result : history.filter((entry) => entry.title.toLocaleLowerCase().includes(term.toLocaleLowerCase()))
+  const lower = term.toLocaleLowerCase()
+  const items = !term ? history : token ? result : history.filter((entry) => entry.title.toLocaleLowerCase().includes(lower)
+    || demoDetails.find((item) => item.id === entry.id)?.messages.some((message) => message.content.toLocaleLowerCase().includes(lower)))
 
   useEffect(() => {
     if (!token || !term) return
@@ -49,7 +51,7 @@ export function HistorySearch({ token, history, onClose, onOpen, onError }: {
     }}>
       <label className="field history-query">
         <span className="sr-only">Искать по истории</span><Search size={17} aria-hidden />
-        <input type="search" maxLength={200} placeholder={token ? 'Название или текст сообщения' : 'Название диалога'}
+        <input type="search" maxLength={200} placeholder="Название или текст сообщения"
           value={query} autoFocus onChange={(event) => {
             const next = event.target.value
             if (next.trim() !== term) {

@@ -44,13 +44,38 @@ def create_access_token(user_id: UUID, *, version: int = 0) -> str:
 
 def access_token_identity(token: str) -> tuple[UUID, int]:
     """Return the user and credential version from a verified access token."""
+    return _token_identity(token, "access")
+
+
+def create_password_reset_token(user_id: UUID, version: int) -> str:
+    now = datetime.now(UTC)
+    return jwt.encode(
+        {
+            "sub": str(user_id),
+            "type": "password_reset",
+            "ver": version,
+            "iat": now,
+            "exp": now + timedelta(minutes=20),
+        },
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+
+
+def password_reset_identity(token: str) -> tuple[UUID, int]:
+    return _token_identity(token, "password_reset")
+
+
+def _token_identity(token: str, kind: str) -> tuple[UUID, int]:
     payload: dict[str, Any] = jwt.decode(
         token,
         settings.jwt_secret_key,
         algorithms=[settings.jwt_algorithm],
     )
-    if payload.get("type") != "access":
-        raise jwt.InvalidTokenError("Not an access token")
+    if payload.get("type") != kind or (
+        kind == "password_reset" and "exp" not in payload
+    ):
+        raise jwt.InvalidTokenError("Unexpected token type or missing expiration")
     version = payload.get("ver", 0)
     if type(version) is not int or version < 0:
         raise jwt.InvalidTokenError("Invalid token version")
