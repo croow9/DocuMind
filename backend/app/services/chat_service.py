@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from uuid import UUID
 
@@ -9,6 +9,7 @@ from fastapi.sse import ServerSentEvent
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.metrics import CHAT_STAGE
 from app.db.session import AsyncSessionLocal
 from app.models import CitationORM
 from app.models.message import MessageRole
@@ -242,7 +243,7 @@ class ChatService:
         payload: MessageCreate,
         history: list[ChatMessage],
         lookup: AnswerLookup | None = None,
-    ) -> AsyncIterator[ServerSentEvent]:
+    ) -> AsyncGenerator[ServerSentEvent, None]:
         """Поток событий: sources -> token... -> done (или error).
 
         В режиме поиска по интернету вокруг них идут события status: «searching»
@@ -285,17 +286,18 @@ class ChatService:
                             stage="documents", text="Ищу в ваших документах…"
                         ),
                     )
-                if payload.include_documents:
-                    sources = await self.search.search(
-                        owner_id,
-                        payload.question,
-                        payload.document_ids,
-                        top_k=MIXED_SOURCE_LIMIT_PER_ORIGIN,
-                    )
-                else:
-                    sources = await self.search.search(
-                        owner_id, payload.question, payload.document_ids
-                    )
+                with CHAT_STAGE.labels("document_search").time():
+                    if payload.include_documents:
+                        sources = await self.search.search(
+                            owner_id,
+                            payload.question,
+                            payload.document_ids,
+                            top_k=MIXED_SOURCE_LIMIT_PER_ORIGIN,
+                        )
+                    else:
+                        sources = await self.search.search(
+                            owner_id, payload.question, payload.document_ids
+                        )
 
             if payload.web_search:
                 yield ServerSentEvent(
@@ -307,12 +309,13 @@ class ChatService:
                 profile = await self._resolve_web_profile(owner_id, payload)
                 await self.session.close()
                 try:
-                    async with asyncio.timeout(WEB_SEARCH_TIMEOUT_SECONDS):
-                        web_sources = await self.web.search(
-                            payload.question,
-                            profile,
-                            context=previous[-MAX_WEB_CONTEXT_QUESTIONS:],
-                        )
+                    with CHAT_STAGE.labels("web_search").time():
+                        async with asyncio.timeout(WEB_SEARCH_TIMEOUT_SECONDS):
+                            web_sources = await self.web.search(
+                                payload.question,
+                                profile,
+                                context=previous[-MAX_WEB_CONTEXT_QUESTIONS:],
+                            )
                     sources.extend(
                         web_sources[:MIXED_SOURCE_LIMIT_PER_ORIGIN]
                         if payload.include_documents
@@ -367,10 +370,13 @@ class ChatService:
                 )
                 # aclosing: если читатель ушёл, поток LLM закрывается сразу,
                 # а не когда до него доберётся сборщик мусора
-                async with aclosing(self.chat.stream(messages)) as stream:
-                    async for piece in stream:
-                        parts.append(piece)
-                        yield ServerSentEvent(event="token", data=TokenData(text=piece))
+                with CHAT_STAGE.labels("generation").time():
+                    async with aclosing(self.chat.stream(messages)) as stream:
+                        async for piece in stream:
+                            parts.append(piece)
+                            yield ServerSentEvent(
+                                event="token", data=TokenData(text=piece)
+                            )
             else:
                 # искать нечего: LLM не зовём, это дешевле и без выдумок
                 no_answer = (

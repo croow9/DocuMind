@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.models.message import MessageRole
+from app.models.message import FeedbackValue, MessageRole
 
 # Каждый вопрос стоит денег (эмбеддинг + запрос к LLM), поэтому длина ограничена
 MAX_QUESTION_LENGTH = 2000
@@ -193,6 +193,13 @@ class MessageRead(BaseModel):
     citations: list[CitationRead]
     search_scope: MessageScope | None = None
     reply_to: UUID | None = None
+    feedback: FeedbackValue | None = None
+
+
+class MessageFeedback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    feedback: FeedbackValue | None
 
 
 class ConversationDetail(ConversationRead):

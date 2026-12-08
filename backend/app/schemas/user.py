@@ -53,6 +53,9 @@ class AccountRead(UserRead):
     uploaded_files: int
     library_documents: int
     has_password: bool
+    questions_count: int
+    positive_ratings: int
+    negative_ratings: int
 
 
 class AccountUpdate(BaseModel):

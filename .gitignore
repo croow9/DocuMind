@@ -17,6 +17,10 @@ data/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+.coverage
+.coverage.*
+backend/coverage.xml
+backend/coverage.svg
 
 # Frontend
 frontend/node_modules/

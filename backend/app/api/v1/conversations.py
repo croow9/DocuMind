@@ -1,8 +1,9 @@
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.api.deps import (
@@ -15,6 +16,7 @@ from app.api.deps import (
     WebSearchDep,
 )
 from app.api.rate_limit import limit_message_rate
+from app.core.metrics import ChatObservation
 from app.rag.llm import ChatMessage
 from app.schemas.chat import (
     ConversationCreate,
@@ -22,6 +24,8 @@ from app.schemas.chat import (
     ConversationRead,
     ConversationUpdate,
     MessageCreate,
+    MessageFeedback,
+    TokenData,
 )
 from app.services.answer_cache import AnswerLookup, build_answer_cache
 from app.services.chat_service import ChatService
@@ -78,6 +82,20 @@ async def update_conversation(
         user.id, conversation_id, changes
     )
     return ConversationRead.model_validate(conversation)
+
+
+@router.put("/{conversation_id}/messages/{message_id}/feedback")
+async def set_message_feedback(
+    conversation_id: UUID,
+    message_id: UUID,
+    payload: MessageFeedback,
+    user: UserDep,
+    db: SessionDep,
+) -> MessageFeedback:
+    await ConversationService(db).set_feedback(
+        user.id, conversation_id, message_id, payload.feedback
+    )
+    return payload
 
 
 def get_chat_service(
@@ -149,6 +167,7 @@ LookupDep = Annotated[AnswerLookup, Depends(lookup_cached_answer)]
 )
 async def send_message(
     conversation_id: UUID,
+    request: Request,
     payload: MessageCreate,
     user: UserDep,
     service: ChatServiceDep,
@@ -187,7 +206,35 @@ async def send_message(
     документам виден только владельцу и сбрасывается, когда его документы меняются.
     Из кэша ответ тоже сохраняется в диалог, а лимит частоты считается как обычно.
     """
-    async for event in service.answer(
-        user.id, conversation_id, payload, history, lookup
-    ):
-        yield event
+    mode = (
+        "mixed"
+        if payload.include_documents
+        else "web"
+        if payload.web_search
+        else "documents"
+    )
+    observation = ChatObservation(
+        mode, lookup.status.lower(), request.state.metrics_started_at
+    )
+    request.state.chat_observation = observation
+    try:
+        async with aclosing(
+            service.answer(user.id, conversation_id, payload, history, lookup)
+        ) as stream:
+            async for event in stream:
+                if (
+                    event.event == "token"
+                    and isinstance(event.data, TokenData)
+                    and event.data.text.strip()
+                ):
+                    observation.first_text()
+                elif event.event == "done":
+                    observation.outcome = "done"
+                elif event.event == "error":
+                    observation.outcome = "error"
+                yield event
+            if observation.outcome == "cancelled":
+                observation.outcome = "error"
+    except Exception:
+        observation.outcome = "error"
+        raise

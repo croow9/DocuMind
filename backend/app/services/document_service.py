@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -7,6 +8,7 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.logging import current_request_id
 from app.core.sizes import human_size
 from app.ingestion.storage import DATA_DIR, document_file_path
 from app.messaging.producer import KafkaProducerManager
@@ -19,6 +21,7 @@ from app.schemas.document import DocumentCreate
 from app.schemas.events import IngestionRequested
 
 ALLOWED_SUFFIXES = {".pdf", ".md", ".markdown", ".txt"}
+logger = logging.getLogger(__name__)
 
 
 class DocumentService:
@@ -138,11 +141,20 @@ class DocumentService:
         Если очередь недоступна, документ честно помечается failed: иначе он
         навсегда остался бы в pending, а воркер о нём так и не узнал.
         """
-        event = IngestionRequested(document_id=document.id)
+        event = IngestionRequested(
+            document_id=document.id, request_id=current_request_id()
+        )
         # ловим только ошибки Kafka: баг в нашем коде не должен выглядеть как
         # «очередь недоступна»
         try:
             await producer.send(IngestionTopics.REQUESTED, event, key=str(document.id))
+            logger.info(
+                "document_queued",
+                extra={
+                    "document_id": str(document.id),
+                    "event_id": str(event.event_id),
+                },
+            )
         except KafkaError as exc:
             # сессия БД здесь исправна (ошибка пришла от Kafka), rollback не нужен.
             # Текст для пользователя без деталей: подробности уже в логе продюсера

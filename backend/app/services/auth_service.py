@@ -14,6 +14,7 @@ from app.core.security import (
 )
 from app.models import UserORM
 from app.repositories.document_repo import DocumentRepository
+from app.repositories.message_repo import MessageRepository
 from app.repositories.user_repo import UserRepository
 from app.schemas.auth import OAuthProvider, OAuthSession
 from app.schemas.user import AccountRead, PasswordChange, UserCreate, normalize_email
@@ -86,6 +87,9 @@ class AuthService:
 
     async def read_account(self, user: UserORM) -> AccountRead:
         documents = await DocumentRepository(self.session).count_for_owner(user.id)
+        questions, positive, negative = await MessageRepository(
+            self.session
+        ).activity_counts(user.id)
         return AccountRead(
             id=user.id,
             email=user.email,
@@ -94,6 +98,9 @@ class AuthService:
             uploaded_files=user.uploaded_files,
             library_documents=documents,
             has_password=user.hashed_password is not None,
+            questions_count=questions,
+            positive_ratings=positive,
+            negative_ratings=negative,
         )
 
     async def update_account(self, user: UserORM, name: str | None) -> AccountRead:

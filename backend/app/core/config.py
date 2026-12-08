@@ -122,6 +122,7 @@ class Settings(BaseSettings):
     kafka_bootstrap_servers: str = "localhost:9094"
     kafka_consumer_group: str = "documind-worker"
     kafka_auto_offset_reset: str = "earliest"
+    worker_metrics_port: int = Field(default=0, ge=0, le=65535)
 
     # Topics
 

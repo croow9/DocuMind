@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.metrics import WORKER_REGISTRY
 from app.messaging.producer import KafkaProducerManager
 from app.messaging.topics import IngestionTopics
 from app.schemas.events import IngestionRequested
@@ -117,6 +118,27 @@ async def test_failed_indexing_marks_document_and_sends_to_dlq(
     producer.send.assert_awaited_once()
     _, letter = producer.send.await_args.args
     assert letter.error == "битый PDF"
+
+
+async def test_worker_metrics_distinguish_retries_jobs_and_successful_dlq_publications(
+    producer: AsyncMock, index_mock: AsyncMock, mark_failed_mock: AsyncMock
+) -> None:
+    metrics = WORKER_REGISTRY.get_sample_value
+    labels = {"outcome": "failed"}
+    previous_jobs = metrics("documind_index_jobs_total", labels) or 0
+    previous_retries = metrics("documind_index_retries_total") or 0
+    previous_dlq = metrics("documind_index_dlq_total") or 0
+    index_mock.side_effect = ValueError("битый PDF")
+    value, _ = make_event_bytes()
+
+    await handle_message(producer, value, None)
+
+    assert metrics("documind_index_jobs_total", labels) == previous_jobs + 1
+    assert (
+        metrics("documind_index_retries_total") == previous_retries + MAX_ATTEMPTS - 1
+    )
+    assert metrics("documind_index_dlq_total") == previous_dlq + 1
+    assert metrics("documind_index_active") == 0
 
 
 async def test_mark_failed_error_is_not_swallowed(

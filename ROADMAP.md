@@ -126,16 +126,16 @@ RAG-сервис «задай вопрос своей документации»
 
 ## M6. Наблюдаемость и обратная связь
 
-- [ ] structlog с `request_id` по всему пути (API и воркер)
-- [ ] `/metrics` (Prometheus), Grafana-дашборд
-- [ ] Фидбек 👍/👎 под ответами, статистика запросов
+- [x] structlog с `request_id` по всему пути (API и воркер)
+- [x] `/metrics` (Prometheus), Grafana-дашборд
+- [x] Фидбек 👍/👎 под ответами, статистика запросов
 
 ## M7. Тесты по-взрослому
 
-- [ ] Unit: чанкер, слияние RRF, security-функции
-- [ ] Integration: testcontainers + фейковые эмбеддинги
-- [ ] E2E-смоук: загрузка → ready → вопрос → ответ с цитатой
-- [ ] Coverage-бейдж в README
+- [x] Unit: чанкер, слияние RRF, security-функции
+- [x] Integration: testcontainers + фейковые эмбеддинги
+- [x] E2E-смоук: загрузка → ready → вопрос → ответ с цитатой
+- [x] Coverage-бейдж в README
 
 ## M8. Продакшен
 

@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ConversationORM
+from app.models.message import FeedbackValue
 from app.repositories.conversation_repo import ConversationRepository
 from app.repositories.message_repo import MessageRepository
 from app.schemas.chat import (
@@ -77,10 +78,24 @@ class ConversationService:
                     citations=by_message.get(message.id, []),
                     search_scope=message.search_scope,
                     reply_to=message.reply_to,
+                    feedback=message.feedback,
                 )
                 for message in messages
             ],
         )
+
+    async def set_feedback(
+        self,
+        owner_id: UUID,
+        conversation_id: UUID,
+        message_id: UUID,
+        feedback: FeedbackValue | None,
+    ) -> None:
+        if not await self.messages.set_feedback(
+            owner_id, conversation_id, message_id, feedback
+        ):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Ответ не найден")
+        await self.session.commit()
 
     async def update(
         self, owner_id: UUID, conversation_id: UUID, changes: ConversationUpdate

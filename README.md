@@ -1,5 +1,6 @@
 # DocuMind
-![CI](https://github.com/ТВОЙ_ЛОГИН/DocuMind/actions/workflows/ci.yml/badge.svg)
+[![CI](https://github.com/croow9/DocuMind/actions/workflows/ci.yml/badge.svg)](https://github.com/croow9/DocuMind/actions/workflows/ci.yml)
+[![Покрытие backend](.github/coverage.svg)](https://github.com/croow9/DocuMind/actions/workflows/ci.yml)
 
 ## Веб-интерфейс
 
@@ -15,6 +16,37 @@ npm --prefix frontend run dev
 После настройки `.env` и применения миграций весь стек можно поднять командой `docker compose up --build -d`. В Compose интерфейс доступен на `http://localhost:8080`. Nginx передаёт потоковые ответы API браузеру по мере поступления.
 
 Проверка типов и сборка фронтенда выполняются командой `npm --prefix frontend run build`.
+
+## Метрики и Grafana
+
+Поднимите стек с профилем мониторинга.
+
+```sh
+docker compose --profile monitoring up --build -d
+```
+
+- [Дашборд DocuMind](http://localhost:3000/d/documind-overview) открывается с локального компьютера в режиме просмотра.
+- [Цели Prometheus](http://localhost:9090/targets) показывают, доступны ли API и воркер. Первый сбор занимает до 10 секунд.
+- [Метрики FastAPI](http://localhost:8000/metrics) можно посмотреть напрямую. Метрики воркера доступны в сети Compose по адресу `worker:9101`.
+
+Войдите в DocuMind, задайте вопрос и загрузите документ. После нескольких сборов на панели будут видны задержка до первого текста, результат потока и индексация. Гостевое демо отвечает в браузере и серверные метрики чата не увеличивает. Метки содержат шаблоны маршрутов, режимы поиска и итоги операций. Длительности измеряются на сервере в секундах.
+
+API возвращает `X-Request-ID`. Для загрузок тот же идентификатор передаётся в событии Kafka и появляется в JSON-логах воркера. Найти записи по идентификатору можно командой `docker compose logs api worker | rg '<request_id>'`.
+
+В аккаунте ответы можно оценить, изменить или снять оценку. В профиле показано число вопросов в сохранённых диалогах и количество положительных и отрицательных оценок.
+
+## Тесты
+
+Юнит-тесты работают без Docker. Полный прогон поднимает временные PostgreSQL с pgvector, Kafka и Redis, применяет миграции с нуля и запускает API и воркер с локальными подменами OpenAI. Запускайте команды из `backend/`.
+
+```sh
+uv sync --frozen
+uv run pytest -q
+DOCUMIND_TEST_DOCKER=1 uv run pytest --cov=app --cov-report=term-missing --cov-report=xml
+uv run python scripts/coverage_badge.py coverage.xml ../.github/coverage.svg
+```
+
+Процент в README берётся из последнего сохранённого отчёта. В GitHub Actions каждый успешный прогон публикует свежий отчёт и бейдж в артефакте `backend-coverage`.
 
 ## Вход через Google и GitHub
 

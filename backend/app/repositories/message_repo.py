@@ -1,11 +1,11 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CitationORM, MessageORM
-from app.models.message import MessageRole
+from app.models import CitationORM, ConversationORM, MessageORM
+from app.models.message import FeedbackValue, MessageRole
 
 
 class MessageRepository:
@@ -26,6 +26,42 @@ class MessageRepository:
     async def add_citations(self, citations: Sequence[CitationORM]) -> None:
         self.session.add_all(citations)
         await self.session.flush()
+
+    async def set_feedback(
+        self,
+        owner_id: UUID,
+        conversation_id: UUID,
+        message_id: UUID,
+        feedback: FeedbackValue | None,
+    ) -> bool:
+        owned_conversation = select(ConversationORM.id).where(
+            ConversationORM.id == conversation_id, ConversationORM.owner_id == owner_id
+        )
+        result = await self.session.execute(
+            update(MessageORM)
+            .where(
+                MessageORM.id == message_id,
+                MessageORM.conversation_id.in_(owned_conversation),
+                MessageORM.role == MessageRole.ASSISTANT,
+            )
+            .values(feedback=feedback)
+            .returning(MessageORM.id)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def activity_counts(self, owner_id: UUID) -> tuple[int, int, int]:
+        result = await self.session.execute(
+            select(
+                func.count().filter(MessageORM.role == MessageRole.USER),
+                func.count().filter(MessageORM.feedback == "up"),
+                func.count().filter(MessageORM.feedback == "down"),
+            )
+            .select_from(MessageORM)
+            .join(ConversationORM, MessageORM.conversation_id == ConversationORM.id)
+            .where(ConversationORM.owner_id == owner_id)
+        )
+        questions, positive, negative = result.one()
+        return questions, positive, negative
 
     async def last_messages(
         self, conversation_id: UUID, limit: int
