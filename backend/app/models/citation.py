@@ -31,6 +31,7 @@ class CitationORM(Base):
     # копия данных источника на момент ответа
     document_title: Mapped[str] = mapped_column(String(512))
     heading_path: Mapped[str | None] = mapped_column(String)
+    page_number: Mapped[int | None] = mapped_column(Integer)
     content: Mapped[str] = mapped_column(Text)
     # индексы нужны, чтобы SET NULL при удалении документа или чанков (а при
     # переиндексации удаляются все чанки документа) не сканировал всю таблицу

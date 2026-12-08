@@ -11,6 +11,7 @@ dependencies = [
     "httpx>=0.28.1",
     "openai>=3.35.1",
     "pgvector>=0.5.1",
+    "prometheus-client>=0.26.0",
     "pydantic-settings>=2.15.0",
     "pydantic[email]>=2.13.5",
     "pyjwt>=2.15.1",
@@ -18,6 +19,7 @@ dependencies = [
     "python-multipart>=0.0.32",
     "redis>=8.2.0",
     "sqlalchemy[asyncio]>=2.1.1",
+    "structlog>=26.1.0",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -27,7 +29,9 @@ dev = [
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.16.9",
+    "testcontainers[postgres,redis]>=4.15.0",
 ]
 
 [tool.ruff.lint]
@@ -47,6 +51,11 @@ disallow_untyped_defs = true
 testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
+markers = ["docker: tests that start isolated Docker containers"]
+
+[tool.coverage.run]
+source = ["app"]
+patch = ["subprocess"]
 
 [[tool.mypy.overrides]]
 module = ["aiokafka", "aiokafka.*"]

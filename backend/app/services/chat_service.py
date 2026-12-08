@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from fastapi.sse import ServerSentEvent
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.metrics import CHAT_STAGE
 from app.db.session import AsyncSessionLocal
 from app.models import CitationORM
 from app.models.message import MessageRole
@@ -15,6 +17,8 @@ from app.rag.llm import ChatClient, ChatMessage
 from app.rag.prompt import (
     MAX_HISTORY_MESSAGES,
     NO_ANSWER_TEXT,
+    NO_FILTERED_ANSWER_TEXT,
+    NO_MIXED_ANSWER_TEXT,
     NO_WEB_ANSWER_TEXT,
     build_messages,
     extract_citation_numbers,
@@ -26,6 +30,7 @@ from app.repositories.message_repo import MessageRepository
 from app.repositories.user_web_profile_repo import UserWebProfileRepository
 from app.schemas.chat import (
     DEFAULT_CONVERSATION_TITLE,
+    AcceptedData,
     DoneData,
     ErrorData,
     MessageCreate,
@@ -48,6 +53,11 @@ STREAM_ERROR_TEXT = "Не удалось получить ответ. Попро
 
 SEARCHING_TEXT = "Ищу в документации…"
 ANSWERING_TEXT = "Читаю найденное и формулирую ответ…"
+WEB_SEARCH_TIMEOUT_SECONDS = 30
+MIXED_SOURCE_LIMIT_PER_ORIGIN = 3
+WEB_SEARCH_TIMEOUT_TEXT = (
+    "Веб-поиск не успел завершиться. Попробуйте отправить вопрос ещё раз."
+)
 
 # Сколько прежних вопросов диалога отдаём поиску по интернету как контекст
 MAX_WEB_CONTEXT_QUESTIONS = 2
@@ -98,6 +108,7 @@ class ChatService:
         self.session_factory = session_factory
         # None: кэш ответов выключен, каждый вопрос идёт к модели
         self.answer_cache = answer_cache
+        self.question_id: UUID | None = None
 
     async def prepare(
         self, owner_id: UUID, conversation_id: UUID, payload: MessageCreate
@@ -127,11 +138,40 @@ class ChatService:
                     detail="Документ не найден",
                 )
 
-        # история читается до сохранения вопроса: в промпт он попадёт отдельно
-        history = await self.messages.last_messages(
-            conversation.id, MAX_HISTORY_MESSAGES
-        )
-        await self.messages.create(conversation.id, MessageRole.USER, payload.question)
+        target_id = payload.retry_message_id or payload.edit_message_id
+        parent = None
+        if target_id:
+            parent = await self.messages.latest_question(conversation.id)
+            if parent is None or parent.id != target_id:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "Действие доступно для последнего вопроса"
+                )
+            if payload.retry_message_id and (
+                parent.content != payload.question
+                or (
+                    parent.search_scope is not None
+                    and parent.search_scope != payload.search_scope()
+                )
+            ):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "Повторите исходный вопрос с прежними источниками",
+                )
+            history = await self.messages.history_before(parent, MAX_HISTORY_MESSAGES)
+        else:
+            history = await self.messages.last_messages(
+                conversation.id, MAX_HISTORY_MESSAGES
+            )
+
+        if payload.retry_message_id and parent is not None:
+            self.question_id = parent.id
+        else:
+            question = await self.messages.create(
+                conversation.id, MessageRole.USER, payload.question
+            )
+            question.search_scope = payload.search_scope()
+            question.reply_to = payload.edit_message_id
+            self.question_id = question.id
         if not history and conversation.title == DEFAULT_CONVERSATION_TITLE:
             # первый вопрос диалога без своего заголовка: называем диалог по нему,
             # иначе в списке диалогов все они выглядели бы одинаково
@@ -153,7 +193,13 @@ class ChatService:
         диалоге был бы чужим. Первым вопросом считается тот, у которого нет истории.
         """
         cache = self.answer_cache
-        if cache is None or history:
+        if (
+            cache is None
+            or history
+            or payload.include_documents
+            or payload.retry_message_id
+            or payload.edit_message_id
+        ):
             return AnswerLookup()
         if payload.web_search:
             profile = await self._resolve_web_profile(owner_id, payload)
@@ -197,7 +243,7 @@ class ChatService:
         payload: MessageCreate,
         history: list[ChatMessage],
         lookup: AnswerLookup | None = None,
-    ) -> AsyncIterator[ServerSentEvent]:
+    ) -> AsyncGenerator[ServerSentEvent, None]:
         """Поток событий: sources -> token... -> done (или error).
 
         В режиме поиска по интернету вокруг них идут события status: «searching»
@@ -213,6 +259,10 @@ class ChatService:
         неполный ответ не сохраняется.
         """
         try:
+            if payload.detailed_progress and self.question_id:
+                yield ServerSentEvent(
+                    event="accepted", data=AcceptedData(message_id=self.question_id)
+                )
             if lookup is not None and lookup.hit is not None:
                 cached = lookup.hit
                 await self.session.close()
@@ -227,6 +277,28 @@ class ChatService:
                 )
                 return
 
+            sources: list[RetrievedChunk] = []
+            if not payload.web_search or payload.include_documents:
+                if payload.detailed_progress:
+                    yield ServerSentEvent(
+                        event="status",
+                        data=StatusData(
+                            stage="documents", text="Ищу в ваших документах…"
+                        ),
+                    )
+                with CHAT_STAGE.labels("document_search").time():
+                    if payload.include_documents:
+                        sources = await self.search.search(
+                            owner_id,
+                            payload.question,
+                            payload.document_ids,
+                            top_k=MIXED_SOURCE_LIMIT_PER_ORIGIN,
+                        )
+                    else:
+                        sources = await self.search.search(
+                            owner_id, payload.question, payload.document_ids
+                        )
+
             if payload.web_search:
                 yield ServerSentEvent(
                     event="status",
@@ -234,40 +306,88 @@ class ChatService:
                 )
                 # поиску нужны прежние вопросы, чтобы понять короткое уточнение
                 previous = [m.content for m in history if m.role == "user"]
-                sources = await self.web.search(
-                    payload.question,
-                    await self._resolve_web_profile(owner_id, payload),
-                    context=previous[-MAX_WEB_CONTEXT_QUESTIONS:],
-                )
+                profile = await self._resolve_web_profile(owner_id, payload)
+                await self.session.close()
+                try:
+                    with CHAT_STAGE.labels("web_search").time():
+                        async with asyncio.timeout(WEB_SEARCH_TIMEOUT_SECONDS):
+                            web_sources = await self.web.search(
+                                payload.question,
+                                profile,
+                                context=previous[-MAX_WEB_CONTEXT_QUESTIONS:],
+                            )
+                    sources.extend(
+                        web_sources[:MIXED_SOURCE_LIMIT_PER_ORIGIN]
+                        if payload.include_documents
+                        else web_sources
+                    )
+                except TimeoutError:
+                    logger.warning(
+                        "Истекло время веб-поиска, диалог %s", conversation_id
+                    )
+                    if not sources:
+                        yield ServerSentEvent(
+                            event="error",
+                            data=ErrorData(detail=WEB_SEARCH_TIMEOUT_TEXT),
+                        )
+                        return
+                    yield ServerSentEvent(
+                        event="status",
+                        data=StatusData(
+                            stage="warning",
+                            text="Веб-поиск не успел завершиться. Использую ваши документы.",
+                        ),
+                    )
             else:
-                sources = await self.search.search(
-                    owner_id, payload.question, payload.document_ids
-                )
-            # Сессия запроса живёт до конца потока и держит соединение с БД.
-            # Дальше мы только ждём LLM, поэтому отдаём соединение обратно
-            await self.session.close()
+                # Сохраняем ответ в отдельной сессии, поэтому возвращаем
+                # соединение в пул перед ожиданием модели.
+                await self.session.close()
 
+            if payload.detailed_progress:
+                yield ServerSentEvent(
+                    event="status",
+                    data=StatusData(
+                        stage="sources_found",
+                        text=f"Источников найдено: {len(sources)}",
+                    ),
+                )
             yield _sources_event(sources)
 
             parts: list[str] = []
             if sources:
-                if payload.web_search:
+                if payload.web_search or payload.detailed_progress:
                     yield ServerSentEvent(
                         event="status",
                         data=StatusData(stage="answering", text=ANSWERING_TEXT),
                     )
                 messages = build_messages(
-                    payload.question, sources, history, web=payload.web_search
+                    payload.question,
+                    sources,
+                    history,
+                    web=payload.web_search,
+                    mixed=payload.include_documents,
+                    filtered=payload.document_ids is not None,
                 )
                 # aclosing: если читатель ушёл, поток LLM закрывается сразу,
                 # а не когда до него доберётся сборщик мусора
-                async with aclosing(self.chat.stream(messages)) as stream:
-                    async for piece in stream:
-                        parts.append(piece)
-                        yield ServerSentEvent(event="token", data=TokenData(text=piece))
+                with CHAT_STAGE.labels("generation").time():
+                    async with aclosing(self.chat.stream(messages)) as stream:
+                        async for piece in stream:
+                            parts.append(piece)
+                            yield ServerSentEvent(
+                                event="token", data=TokenData(text=piece)
+                            )
             else:
                 # искать нечего: LLM не зовём, это дешевле и без выдумок
-                no_answer = NO_WEB_ANSWER_TEXT if payload.web_search else NO_ANSWER_TEXT
+                no_answer = (
+                    NO_MIXED_ANSWER_TEXT
+                    if payload.include_documents
+                    else NO_WEB_ANSWER_TEXT
+                    if payload.web_search
+                    else NO_FILTERED_ANSWER_TEXT
+                    if payload.document_ids is not None
+                    else NO_ANSWER_TEXT
+                )
                 parts.append(no_answer)
                 yield ServerSentEvent(event="token", data=TokenData(text=no_answer))
 
@@ -327,6 +447,7 @@ class ChatService:
         async with self.session_factory() as session:
             repo = MessageRepository(session)
             message = await repo.create(conversation_id, MessageRole.ASSISTANT, answer)
+            message.reply_to = self.question_id
             await repo.add_citations(
                 [
                     CitationORM(
@@ -335,6 +456,7 @@ class ChatService:
                         # копия источника: переиндексация не сломает историю
                         document_title=sources[number - 1].document_title,
                         heading_path=sources[number - 1].heading_path,
+                        page_number=sources[number - 1].page_number,
                         content=sources[number - 1].content,
                         document_id=sources[number - 1].document_id
                         if keep_links

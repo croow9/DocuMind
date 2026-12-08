@@ -33,3 +33,20 @@ def read_pdf(
 def _parse_pdf(path: Path) -> str:
     _, pages = read_pdf(str(path))
     return "\n\n".join(page for page in pages if page)
+
+
+def locate_pdf_quote(path: Path, quote: str) -> int | None:
+    _, pages = read_pdf(str(path))
+    words = quote.casefold().split()
+    for length in (len(words), 16, 8):
+        if not words or length > len(words):
+            continue
+        phrase = " ".join(words[:length])
+        matches = [
+            index
+            for index, page in enumerate(pages, start=1)
+            if phrase in " ".join(page.casefold().split())
+        ]
+        if len(matches) == 1:
+            return matches[0]
+    return None

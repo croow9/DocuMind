@@ -252,9 +252,9 @@ async def test_non_http_scopes_pass_through_untouched() -> None:
 
 
 def test_the_real_app_allows_a_file_of_the_limit_plus_multipart_overhead() -> None:
-    [middleware] = [m for m in real_app.user_middleware]
-
-    assert middleware.cls is BodySizeLimitMiddleware
+    [middleware] = [
+        m for m in real_app.user_middleware if m.cls is BodySizeLimitMiddleware
+    ]
     assert middleware.kwargs["max_bytes"] == (
         settings.max_upload_bytes + MULTIPART_OVERHEAD_BYTES
     )

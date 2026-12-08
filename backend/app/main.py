@@ -1,7 +1,9 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import PlainTextResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.api.v1.auth import router as auth_router
 from app.api.v1.conversations import router as conversations_router
@@ -11,6 +13,8 @@ from app.api.v1.web_profiles import router as web_profiles_router
 from app.core.body_limit import MULTIPART_OVERHEAD_BYTES, BodySizeLimitMiddleware
 from app.core.cache import build_cache
 from app.core.config import settings
+from app.core.logging import RequestLoggingMiddleware, configure_logging
+from app.core.metrics import API_REGISTRY, HttpMetricsMiddleware
 from app.db.session import engine
 from app.ingestion.embedder import build_embedder
 from app.messaging.producer import KafkaProducerManager
@@ -24,6 +28,7 @@ from app.services.web_search_service import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    configure_logging("api")
     producer = KafkaProducerManager(bootstrap_servers=settings.kafka_bootstrap_servers)
     await producer.start()
     app.state.kafka_producer = producer
@@ -62,6 +67,8 @@ app.add_middleware(
     BodySizeLimitMiddleware,
     max_bytes=settings.max_upload_bytes + MULTIPART_OVERHEAD_BYTES,
 )
+app.add_middleware(HttpMetricsMiddleware)
+app.add_middleware(RequestLoggingMiddleware)
 
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(documents_router, prefix="/api/v1")
@@ -73,3 +80,17 @@ app.include_router(my_web_profiles_router, prefix="/api/v1")
 @app.get("/")
 def health() -> dict[str, str]:
     return {"message": "I'm a live!"}
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    return Response(generate_latest(API_REGISTRY), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.exception_handler(500)
+async def internal_error(request: Request, _exc: Exception) -> Response:
+    return PlainTextResponse(
+        "Internal Server Error",
+        status_code=500,
+        headers={"X-Request-ID": request.state.request_id},
+    )

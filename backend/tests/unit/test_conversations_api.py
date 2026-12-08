@@ -1,21 +1,26 @@
+import asyncio
 import json
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from fastapi.sse import ServerSentEvent
 from starlette.testclient import TestClient
+from starlette.types import Message, Scope
 
 from app.api.deps import get_cache, get_current_user, get_web_profiles
 from app.api.rate_limit import CHAT_PER_MINUTE, WEB_PER_DAY, WEB_PER_MINUTE
 from app.api.v1.conversations import get_chat_service
 from app.core.cache import InMemoryCache
 from app.core.config import settings
+from app.core.metrics import API_REGISTRY
 from app.main import app
 from app.rag.llm import FakeChat
 from app.rag.prompt import NO_WEB_ANSWER_TEXT
 from app.rag.web_profiles import WebProfile, WebProfiles
+from app.schemas.chat import TokenData
 from app.schemas.search import RetrievedChunk
 from app.services.answer_cache import AnswerCache
 from app.services.chat_service import ChatService
@@ -98,6 +103,83 @@ def test_valid_question_is_answered_with_an_event_stream(client_for) -> None:  #
     assert events[0] == "sources"
     assert events[-1] == "done"
     assert f'"message_id":"{MESSAGE_ID}"' in response.text
+
+
+def test_http_200_with_sse_error_is_measured_as_a_failed_stream(client_for) -> None:  # type: ignore[no-untyped-def]
+    service = make_service(conversation_exists=True)
+    service.search.search.side_effect = RuntimeError("Поиск недоступен")
+    client = client_for(service)
+    sample = "documind_chat_streams_total"
+    labels = {"mode": "documents", "cache": "bypass", "outcome": "error"}
+    before = API_REGISTRY.get_sample_value(sample, labels) or 0
+    conversation_id = uuid4()
+
+    response = client.post(
+        f"/api/v1/conversations/{conversation_id}/messages", json={"question": "как?"}
+    )
+    metrics = client.get("/metrics")
+
+    assert response.status_code == 200 and "event: error" in response.text
+    assert metrics.status_code == 200
+    assert API_REGISTRY.get_sample_value(sample, labels) == before + 1
+    assert (
+        'route="/conversations/{conversation_id}/messages",status="200"' in metrics.text
+    )
+    assert str(conversation_id) not in metrics.text
+
+
+async def test_disconnect_after_first_text_counts_as_cancelled(client_for) -> None:  # type: ignore[no-untyped-def]
+    service = make_service(conversation_exists=True)
+    client_for(service)
+    disconnected = asyncio.Event()
+
+    async def stream(*args: object) -> AsyncGenerator[ServerSentEvent, None]:
+        yield ServerSentEvent(event="token", data=TokenData(text="Ответ"))
+        await asyncio.Event().wait()
+
+    service.answer = stream
+    scope: Scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "method": "POST",
+        "path": f"/api/v1/conversations/{uuid4()}/messages",
+        "headers": [(b"content-type", b"application/json")],
+        "query_string": b"",
+    }
+
+    async def request_messages() -> AsyncGenerator[Message, None]:
+        yield {"type": "http.request", "body": b'{"question":"Example"}'}
+        await disconnected.wait()
+        yield {"type": "http.disconnect"}
+
+    async def send(message: Message) -> None:
+        if (
+            message["type"] == "http.response.body"
+            and b"event: token" in message["body"]
+        ):
+            disconnected.set()
+
+    sample = "documind_chat_streams_total"
+    labels = {"mode": "documents", "cache": "bypass", "outcome": "cancelled"}
+    before = API_REGISTRY.get_sample_value(sample, labels) or 0
+    first_text_labels = {"mode": "documents", "cache": "bypass"}
+    first_text_sample = "documind_chat_first_text_seconds_count"
+    first_text_before = (
+        API_REGISTRY.get_sample_value(first_text_sample, first_text_labels) or 0
+    )
+
+    await asyncio.wait_for(app(scope, request_messages().__anext__, send), timeout=3)
+
+    assert disconnected.is_set()
+    assert API_REGISTRY.get_sample_value(sample, labels) == before + 1
+    assert (
+        API_REGISTRY.get_sample_value(first_text_sample, first_text_labels)
+        == first_text_before + 1
+    )
+    assert (
+        API_REGISTRY.get_sample_value("documind_chat_active", {"mode": "documents"})
+        == 0
+    )
 
 
 @pytest.mark.parametrize(
@@ -192,8 +274,9 @@ def test_web_profile_without_web_search_is_rejected(client_for) -> None:  # type
     assert response.status_code == 422
 
 
-def test_profiles_endpoint_lists_choices_without_the_domains(client_for) -> None:  # type: ignore[no-untyped-def]
+def test_profiles_endpoint_lists_public_choices_without_the_domains(client_for) -> None:  # type: ignore[no-untyped-def]
     client = client_for(make_service(conversation_exists=True))
+    app.dependency_overrides.pop(get_current_user)
 
     response = client.get("/api/v1/web-profiles")
 
@@ -349,6 +432,12 @@ def make_cached_service() -> ChatService:
 def test_a_repeated_first_question_is_a_miss_then_a_hit(client_for) -> None:  # type: ignore[no-untyped-def]
     service = make_cached_service()
     client = client_for(service)
+    labels = [
+        {"mode": "documents", "cache": status, "outcome": "done"}
+        for status in ("miss", "hit")
+    ]
+    metric = "documind_chat_streams_total"
+    previous = [API_REGISTRY.get_sample_value(metric, label) or 0 for label in labels]
 
     first = ask(client)
     second = ask(client)
@@ -356,6 +445,9 @@ def test_a_repeated_first_question_is_a_miss_then_a_hit(client_for) -> None:  # 
     assert first.headers["x-cache"] == "MISS"
     assert second.headers["x-cache"] == "HIT"
     assert service.search.search.await_count == 1  # второй раз поиск не нужен
+    assert [API_REGISTRY.get_sample_value(metric, label) for label in labels] == [
+        value + 1 for value in previous
+    ]
 
 
 def parse_stream(text: str) -> dict[str, object]:

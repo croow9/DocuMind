@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import AsyncSessionLocal
 from app.ingestion.chunker import split_into_chunks
 from app.ingestion.embedder import build_embedder
-from app.ingestion.parser import parse_file
+from app.ingestion.parser import parse_file, read_pdf
 from app.ingestion.storage import document_file_path
 from app.models import ChunkORM, DocumentORM
 from app.models.document import DocumentStatus, SourceType
@@ -62,23 +62,33 @@ async def _run_pipeline(session: AsyncSession, document: DocumentORM) -> None:
 
     suffix = Path(document.original_filename or "").suffix.lower()
     # парсинг синхронный (pypdf): в потоке, чтобы не вешать event loop
-    text = await asyncio.to_thread(parse_file, document_file_path(document.id, suffix))
-
-    pieces = split_into_chunks(text)
+    path = document_file_path(document.id, suffix)
+    pages: list[tuple[int | None, str]]
+    if suffix == ".pdf":
+        _, texts = await asyncio.to_thread(read_pdf, str(path))
+        pages = list(enumerate(texts, start=1))
+    else:
+        pages = [(None, await asyncio.to_thread(parse_file, path))]
+    pieces = [
+        (page, piece) for page, text in pages for piece in split_into_chunks(text)
+    ]
     if not pieces:
         # скан без текстового слоя или пустой файл: «ready» без чанков вводит в заблуждение
         raise ValueError("В документе не найден текст для индексации")
-    vectors = await build_embedder().embed([piece.content for piece in pieces])
+    vectors = await build_embedder().embed([piece.content for _, piece in pieces])
 
     chunks = [
         ChunkORM(
             document_id=document.id,
-            ordinal=piece.ordinal,
+            ordinal=ordinal,
             content=piece.content,
             heading_path=piece.heading_path or None,
+            page_number=page,
             embedding=vector,
         )
-        for piece, vector in zip(pieces, vectors, strict=True)
+        for ordinal, ((page, piece), vector) in enumerate(
+            zip(pieces, vectors, strict=True)
+        )
     ]
     chunk_repo = ChunkRepository(session)
     # идемпотентность: событие может прийти повторно, старые чанки заменяются

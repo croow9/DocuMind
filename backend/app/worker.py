@@ -2,11 +2,23 @@ import asyncio
 import logging
 import signal
 from contextlib import AsyncExitStack
-from uuid import UUID
+from time import perf_counter
+from uuid import UUID, uuid4
 
+from prometheus_client import start_http_server
 from pydantic import ValidationError
+from structlog.contextvars import bound_contextvars
 
 from app.core.config import settings
+from app.core.logging import configure_logging
+from app.core.metrics import (
+    INDEX_ACTIVE,
+    INDEX_DLQ,
+    INDEX_DURATION,
+    INDEX_JOBS,
+    INDEX_RETRIES,
+    WORKER_REGISTRY,
+)
 from app.db.session import engine
 from app.messaging.consumer import KafkaConsumerManager
 from app.messaging.producer import KafkaProducerManager
@@ -14,7 +26,7 @@ from app.messaging.topics import IngestionTopics
 from app.schemas.events import DeadLetter, IngestionRequested
 from app.services.ingestion_service import index_document, mark_failed
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("app.worker")
 
 MAX_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 3.0
@@ -32,6 +44,7 @@ async def send_to_dlq(
     )
     dlq_key = key.decode("utf-8", errors="replace") if key else None
     await producer.send(IngestionTopics.DLQ, letter, key=dlq_key)
+    INDEX_DLQ.inc()
 
 
 async def process_document(document_id: UUID) -> str | None:
@@ -41,6 +54,8 @@ async def process_document(document_id: UUID) -> str | None:
     """
     error = ""
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        if attempt > 1:
+            INDEX_RETRIES.inc()
         try:
             await index_document(document_id)
             return None
@@ -49,11 +64,12 @@ async def process_document(document_id: UUID) -> str | None:
         except Exception as exc:  # noqa: BLE001
             error = str(exc) or type(exc).__name__
             logger.warning(
-                "Индексация %s: попытка %d/%d не удалась: %s",
-                document_id,
-                attempt,
-                MAX_ATTEMPTS,
-                error,
+                "index_attempt_failed",
+                extra={
+                    "attempt": attempt,
+                    "max_attempts": MAX_ATTEMPTS,
+                    "error_type": type(exc).__name__,
+                },
             )
             if attempt < MAX_ATTEMPTS:
                 await asyncio.sleep(RETRY_DELAY_SECONDS)
@@ -68,20 +84,44 @@ async def handle_message(
     Воркер в этом случае падает, не ставя закладку, и после перезапуска получает
     сообщение снова: молча пропускать сообщения нельзя.
     """
-    try:
-        event = IngestionRequested.model_validate_json(value)
-    except ValidationError as exc:
-        # ядовитое сообщение: повторять бессмысленно, сразу в DLQ
-        logger.error("Сообщение не разобрано, уходит в DLQ: %s", exc)
-        await send_to_dlq(producer, value, key, f"Невалидное сообщение: {exc}")
-        return
+    started_at = perf_counter()
+    outcome = "error"
+    with INDEX_ACTIVE.track_inprogress(), bound_contextvars(request_id=uuid4().hex):
+        try:
+            try:
+                event = IngestionRequested.model_validate_json(value)
+            except ValidationError as exc:
+                logger.error("index_event_invalid")
+                await send_to_dlq(producer, value, key, f"Невалидное сообщение: {exc}")
+                outcome = "invalid"
+                return
 
-    error = await process_document(event.document_id)
-    if error is None:
-        return
+            with bound_contextvars(
+                request_id=event.request_id or uuid4().hex,
+                event_id=str(event.event_id),
+                document_id=str(event.document_id),
+            ):
+                logger.info("index_started")
+                try:
+                    error = await process_document(event.document_id)
+                    if error is None:
+                        outcome = "ready"
+                        return
 
-    await mark_failed(event.document_id, error)
-    await send_to_dlq(producer, value, key, error)
+                    await mark_failed(event.document_id, error)
+                    await send_to_dlq(producer, value, key, error)
+                    outcome = "failed"
+                except asyncio.CancelledError:
+                    outcome = "cancelled"
+                    raise
+                finally:
+                    logger.info("index_finished", extra={"outcome": outcome})
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        finally:
+            INDEX_JOBS.labels(outcome).inc()
+            INDEX_DURATION.labels(outcome).observe(perf_counter() - started_at)
 
 
 async def main() -> None:
@@ -106,6 +146,12 @@ async def main() -> None:
         stack.push_async_callback(producer.stop)
         await consumer.start()
         stack.push_async_callback(consumer.stop)
+        if settings.worker_metrics_port:
+            server, _ = start_http_server(
+                settings.worker_metrics_port, registry=WORKER_REGISTRY
+            )
+            stack.callback(server.server_close)
+            stack.push_async_callback(asyncio.to_thread, server.shutdown)
 
         logger.info("Воркер запущен, жду сообщения")
         while not stop_event.is_set():
@@ -119,7 +165,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
+    configure_logging("worker")
     asyncio.run(main())

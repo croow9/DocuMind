@@ -6,6 +6,7 @@ venv/
 
 # Env & IDE
 .env
+docker-compose.override.yml
 .idea/
 .vscode/
 
@@ -16,3 +17,11 @@ data/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+.coverage
+.coverage.*
+backend/coverage.xml
+backend/coverage.svg
+
+# Frontend
+frontend/node_modules/
+frontend/dist/

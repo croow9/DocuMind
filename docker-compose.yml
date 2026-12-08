@@ -32,6 +32,7 @@ services:
     env_file: .env
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      WORKER_METRICS_PORT: "9101"
     volumes:
       - uploads:/app/data
     depends_on:
@@ -43,6 +44,35 @@ services:
     restart: unless-stopped
     # время дорабатывать текущее сообщение после SIGTERM; не успел — переобработается
     stop_grace_period: 30s
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: [monitoring]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheusdata:/prometheus
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    profiles: [monitoring]
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/documind-dashboards:ro
+      - grafanadata:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
 
   postgres:
     image: pgvector/pgvector:pg17
@@ -114,6 +144,8 @@ volumes:
   redisdata:
   kafkadata:
   uploads:
+  prometheusdata:
+  grafanadata:
 
 # Фиксированная подсеть: VPN-клиент занимает 172.19.0.0/28 на своём TUN,
 # и при случайной коллизии трафик к контейнерам уходит в туннель

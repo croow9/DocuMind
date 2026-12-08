@@ -38,6 +38,7 @@ class ChunkORM(Base):
     ordinal: Mapped[int] = mapped_column(Integer)
     content: Mapped[str] = mapped_column(Text)
     heading_path: Mapped[str | None] = mapped_column(String)
+    page_number: Mapped[int | None] = mapped_column(Integer)
     token_count: Mapped[int | None] = mapped_column(Integer)
     embedding: Mapped[list[float]] = mapped_column(Vector(1536))
     # Лексемы текста для полнотекстового поиска. Postgres сам пересчитывает колонку

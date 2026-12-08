@@ -46,5 +46,169 @@
       "kafka.apache.org",
       "rabbitmq.com"
     ]
+  },
+  {
+    "name": "frontend",
+    "title": "Фронтенд и веб-платформа",
+    "description": "HTML, CSS, JavaScript и TypeScript. Документация MDN, React, Vue, Svelte, Vite, Next.js и Node.js.",
+    "domains": [
+      "developer.mozilla.org",
+      "web.dev",
+      "w3.org",
+      "typescriptlang.org",
+      "react.dev",
+      "vuejs.org",
+      "svelte.dev",
+      "vite.dev",
+      "nextjs.org",
+      "nodejs.org"
+    ]
+  },
+  {
+    "name": "devops",
+    "title": "DevOps и облака",
+    "description": "Контейнеры, CI/CD, инфраструктура и мониторинг. Docker, Kubernetes, Helm, Terraform, GitHub Actions, Prometheus и документация облачных платформ.",
+    "domains": [
+      "docs.docker.com",
+      "kubernetes.io",
+      "helm.sh",
+      "developer.hashicorp.com",
+      "docs.github.com",
+      "prometheus.io",
+      "grafana.com",
+      "docs.aws.amazon.com",
+      "cloud.google.com",
+      "learn.microsoft.com"
+    ]
+  },
+  {
+    "name": "data_engineering",
+    "title": "Базы данных и инженерия данных",
+    "description": "SQL и обработка данных. PostgreSQL, DuckDB, ClickHouse, dbt, Apache Spark, Airflow и Kafka.",
+    "domains": [
+      "postgresql.org",
+      "duckdb.org",
+      "clickhouse.com",
+      "docs.getdbt.com",
+      "spark.apache.org",
+      "airflow.apache.org",
+      "kafka.apache.org"
+    ]
+  },
+  {
+    "name": "machine_learning",
+    "title": "ИИ и машинное обучение",
+    "description": "Обучение, оценка и применение моделей. scikit-learn, PyTorch, TensorFlow, Hugging Face и OpenAI.",
+    "domains": [
+      "scikit-learn.org",
+      "docs.pytorch.org",
+      "pytorch.org",
+      "tensorflow.org",
+      "huggingface.co",
+      "platform.openai.com",
+      "developers.openai.com"
+    ]
+  },
+  {
+    "name": "data_visualization",
+    "title": "Анализ и визуализация данных",
+    "description": "Работа с таблицами, расчёты и графики. pandas, NumPy, Polars, Matplotlib, Plotly, Vega и R.",
+    "domains": [
+      "pandas.pydata.org",
+      "numpy.org",
+      "docs.pola.rs",
+      "matplotlib.org",
+      "plotly.com",
+      "vega.github.io",
+      "r-project.org"
+    ]
+  },
+  {
+    "name": "design_accessibility",
+    "title": "Дизайн интерфейсов и доступность",
+    "description": "WCAG, паттерны интерфейсов и дизайн-системы. W3C WAI, MDN, Material Design, GOV.UK и Apple.",
+    "domains": [
+      "w3.org",
+      "developer.mozilla.org",
+      "m3.material.io",
+      "design-system.service.gov.uk",
+      "developer.apple.com"
+    ]
+  },
+  {
+    "name": "economics_statistics",
+    "title": "Экономика и открытая статистика",
+    "description": "Данные о населении, торговле, занятости и экономике. Всемирный банк, OECD, МВФ, Eurostat и статистика ООН.",
+    "domains": [
+      "data.worldbank.org",
+      "data360.worldbank.org",
+      "oecd.org",
+      "imf.org",
+      "ec.europa.eu",
+      "unstats.un.org",
+      "ourworldindata.org"
+    ]
+  },
+  {
+    "name": "climate_environment",
+    "title": "Климат и окружающая среда",
+    "description": "Климатические отчёты, наблюдения и открытые данные. IPCC, Copernicus, NOAA, NASA, UNEP и Европейское агентство по окружающей среде.",
+    "domains": [
+      "ipcc.ch",
+      "climate.copernicus.eu",
+      "noaa.gov",
+      "earthdata.nasa.gov",
+      "unep.org",
+      "eea.europa.eu"
+    ]
+  },
+  {
+    "name": "space",
+    "title": "Космос и астрономия",
+    "description": "Космические миссии, телескопы, планеты и наблюдения. NASA, ESA, ESO, NOIRLab и Space Telescope Science Institute.",
+    "domains": [
+      "science.nasa.gov",
+      "jpl.nasa.gov",
+      "esa.int",
+      "eso.org",
+      "noirlab.edu",
+      "stsci.edu"
+    ]
+  },
+  {
+    "name": "history_culture",
+    "title": "История, искусство и культура",
+    "description": "Музейные коллекции, архивы и исторические документы. Europeana, Библиотека Конгресса, Smithsonian, Британский музей и Метрополитен-музей.",
+    "domains": [
+      "europeana.eu",
+      "loc.gov",
+      "si.edu",
+      "britishmuseum.org",
+      "metmuseum.org"
+    ]
+  },
+  {
+    "name": "education",
+    "title": "Математика, физика и обучение",
+    "description": "Учебники, курсы и симуляции от MIT OpenCourseWare, OpenStax, Khan Academy и PhET.",
+    "domains": [
+      "ocw.mit.edu",
+      "openstax.org",
+      "khanacademy.org",
+      "phet.colorado.edu"
+    ]
+  },
+  {
+    "name": "maps",
+    "title": "Карты и геоданные",
+    "description": "Картография, ГИС и спутниковые снимки. OpenStreetMap, QGIS, GDAL, USGS и Copernicus Data Space.",
+    "domains": [
+      "wiki.openstreetmap.org",
+      "docs.qgis.org",
+      "gdal.org",
+      "www.usgs.gov",
+      "earthexplorer.usgs.gov",
+      "dataspace.copernicus.eu"
+    ]
   }
 ]

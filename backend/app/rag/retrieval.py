@@ -1,10 +1,25 @@
 import math
+import re
 from collections.abc import Sequence
 from uuid import UUID
 
 # Сколько кандидатов берём из каждого поиска и сколько оставляем после слияния
 CANDIDATES_PER_SEARCH = 20
 TOP_K = 6
+MIN_DOCUMENT_SIMILARITY = 0.32
+
+_HTTP_STATUS = re.compile(
+    r"\b(?:https?(?:/\d(?:\.\d)?)?|статус\w*|код\w*|ошибк\w*)\s*[:=№#]?\s*([1-5]\d{2})\b",
+    re.I,
+)
+
+
+def http_status_codes(question: str) -> set[str]:
+    codes = set(_HTTP_STATUS.findall(question))
+    if re.fullmatch(r"\s*[1-5]\d{2}[?.!\s]*", question):
+        codes.add(question.strip().rstrip("?.!").strip())
+    return codes
+
 
 # Константа сглаживания из формулы RRF. Чем она больше, тем меньше разрыв между
 # первым и вторым местом. 60 взято из статьи, где метод предложили

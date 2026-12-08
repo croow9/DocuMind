@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Sequence
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -7,6 +8,7 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.logging import current_request_id
 from app.core.sizes import human_size
 from app.ingestion.storage import DATA_DIR, document_file_path
 from app.messaging.producer import KafkaProducerManager
@@ -14,10 +16,12 @@ from app.messaging.topics import IngestionTopics
 from app.models import DocumentORM, UserORM
 from app.models.document import DocumentStatus, SourceType
 from app.repositories.document_repo import DocumentRepository
+from app.repositories.user_repo import UserRepository
 from app.schemas.document import DocumentCreate
 from app.schemas.events import IngestionRequested
 
 ALLOWED_SUFFIXES = {".pdf", ".md", ".markdown", ".txt"}
+logger = logging.getLogger(__name__)
 
 
 class DocumentService:
@@ -99,6 +103,31 @@ class DocumentService:
     ) -> Sequence[DocumentORM]:
         return await self.repo.list_for_owner(user.id, limit=limit, offset=offset)
 
+    async def pdf_file(self, user: UserORM, document_id: UUID) -> Path:
+        return await self._preview_file(
+            user, document_id, {".pdf"}, "Документ не является PDF"
+        )
+
+    async def text_file(self, user: UserORM, document_id: UUID) -> Path:
+        return await self._preview_file(
+            user,
+            document_id,
+            {".txt", ".md", ".markdown"},
+            "Документ не является Markdown или TXT",
+        )
+
+    async def _preview_file(
+        self, user: UserORM, document_id: UUID, extensions: set[str], unsupported: str
+    ) -> Path:
+        document = await self.get(user, document_id)
+        suffix = Path(document.original_filename or "").suffix.lower()
+        if document.source_type is not SourceType.UPLOAD or suffix not in extensions:
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, unsupported)
+        path = document_file_path(document_id, suffix)
+        if not path.is_file():
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Исходный файл недоступен")
+        return path
+
     async def delete(self, user: UserORM, document_id: UUID) -> None:
         document = await self.get(user, document_id)
         await self.repo.delete(document)
@@ -112,11 +141,20 @@ class DocumentService:
         Если очередь недоступна, документ честно помечается failed: иначе он
         навсегда остался бы в pending, а воркер о нём так и не узнал.
         """
-        event = IngestionRequested(document_id=document.id)
+        event = IngestionRequested(
+            document_id=document.id, request_id=current_request_id()
+        )
         # ловим только ошибки Kafka: баг в нашем коде не должен выглядеть как
         # «очередь недоступна»
         try:
             await producer.send(IngestionTopics.REQUESTED, event, key=str(document.id))
+            logger.info(
+                "document_queued",
+                extra={
+                    "document_id": str(document.id),
+                    "event_id": str(event.event_id),
+                },
+            )
         except KafkaError as exc:
             # сессия БД здесь исправна (ошибка пришла от Kafka), rollback не нужен.
             # Текст для пользователя без деталей: подробности уже в логе продюсера
@@ -130,5 +168,7 @@ class DocumentService:
 
     async def _create(self, document: DocumentORM) -> DocumentORM:
         await self.repo.create(document)
+        if document.source_type is SourceType.UPLOAD:
+            await UserRepository(self.session).record_upload(document.owner_id)
         await self.session.commit()
         return document

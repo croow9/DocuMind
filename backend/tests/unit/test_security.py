@@ -1,9 +1,12 @@
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import jwt
 import pytest
+from fastapi import HTTPException
 
+from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.security import (
     create_access_token,
@@ -11,6 +14,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.models import UserORM
 
 
 #  Тесты на пароль, хэш
@@ -70,3 +74,31 @@ def test_expired_token_is_rejected() -> None:
 
     with pytest.raises(jwt.ExpiredSignatureError):
         decode_access_token(expired_token)
+
+
+async def test_password_change_invalidates_legacy_access_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = UserORM(id=uuid4(), token_version=0)
+    monkeypatch.setattr(
+        "app.api.deps.UserRepository.get_by_id", AsyncMock(return_value=user)
+    )
+    legacy = jwt.encode(
+        {
+            "sub": str(user.id),
+            "type": "access",
+            "exp": datetime.now(UTC) + timedelta(minutes=5),
+        },
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    session = AsyncMock()
+
+    assert await get_current_user(legacy, session) is user
+
+    user.token_version = 1
+    with pytest.raises(HTTPException) as error:
+        await get_current_user(legacy, session)
+    assert error.value.status_code == 401
+    fresh = create_access_token(user.id, version=1)
+    assert await get_current_user(fresh, session) is user

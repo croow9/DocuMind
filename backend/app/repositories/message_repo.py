@@ -1,11 +1,11 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CitationORM, MessageORM
-from app.models.message import MessageRole
+from app.models import CitationORM, ConversationORM, MessageORM
+from app.models.message import FeedbackValue, MessageRole
 
 
 class MessageRepository:
@@ -27,6 +27,42 @@ class MessageRepository:
         self.session.add_all(citations)
         await self.session.flush()
 
+    async def set_feedback(
+        self,
+        owner_id: UUID,
+        conversation_id: UUID,
+        message_id: UUID,
+        feedback: FeedbackValue | None,
+    ) -> bool:
+        owned_conversation = select(ConversationORM.id).where(
+            ConversationORM.id == conversation_id, ConversationORM.owner_id == owner_id
+        )
+        result = await self.session.execute(
+            update(MessageORM)
+            .where(
+                MessageORM.id == message_id,
+                MessageORM.conversation_id.in_(owned_conversation),
+                MessageORM.role == MessageRole.ASSISTANT,
+            )
+            .values(feedback=feedback)
+            .returning(MessageORM.id)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def activity_counts(self, owner_id: UUID) -> tuple[int, int, int]:
+        result = await self.session.execute(
+            select(
+                func.count().filter(MessageORM.role == MessageRole.USER),
+                func.count().filter(MessageORM.feedback == "up"),
+                func.count().filter(MessageORM.feedback == "down"),
+            )
+            .select_from(MessageORM)
+            .join(ConversationORM, MessageORM.conversation_id == ConversationORM.id)
+            .where(ConversationORM.owner_id == owner_id)
+        )
+        questions, positive, negative = result.one()
+        return questions, positive, negative
+
     async def last_messages(
         self, conversation_id: UUID, limit: int
     ) -> list[MessageORM]:
@@ -34,7 +70,7 @@ class MessageRepository:
         result = await self.session.execute(
             select(MessageORM)
             .where(MessageORM.conversation_id == conversation_id)
-            .order_by(MessageORM.created_at.desc())
+            .order_by(MessageORM.created_at.desc(), MessageORM.id.desc())
             .limit(limit)
         )
         # выбирали от новых к старым, чтобы взять именно последние; в промпт
@@ -46,9 +82,36 @@ class MessageRepository:
         result = await self.session.execute(
             select(MessageORM)
             .where(MessageORM.conversation_id == conversation_id)
-            .order_by(MessageORM.created_at)
+            .order_by(MessageORM.created_at, MessageORM.id)
         )
         return list(result.scalars().all())
+
+    async def latest_question(self, conversation_id: UUID) -> MessageORM | None:
+        result = await self.session.execute(
+            select(MessageORM)
+            .where(
+                MessageORM.conversation_id == conversation_id,
+                MessageORM.role == MessageRole.USER,
+            )
+            .order_by(MessageORM.created_at.desc(), MessageORM.id.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
+    async def history_before(
+        self, question: MessageORM, limit: int
+    ) -> list[MessageORM]:
+        result = await self.session.execute(
+            select(MessageORM)
+            .where(
+                MessageORM.conversation_id == question.conversation_id,
+                tuple_(MessageORM.created_at, MessageORM.id)
+                < (question.created_at, question.id),
+            )
+            .order_by(MessageORM.created_at.desc(), MessageORM.id.desc())
+            .limit(limit)
+        )
+        return list(reversed(result.scalars().all()))
 
     async def citations_for_messages(
         self, message_ids: Sequence[UUID]

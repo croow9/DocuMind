@@ -1,6 +1,7 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from pydantic import Field, PostgresDsn
+from pydantic import Field, PostgresDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[3]
@@ -19,6 +20,37 @@ class Settings(BaseSettings):
     jwt_secret_key: str
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
+
+    oauth_public_origin: str = "http://localhost:8080"
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: SecretStr = SecretStr("")
+    github_oauth_client_id: str = ""
+    github_oauth_client_secret: SecretStr = SecretStr("")
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_from: str = ""
+    smtp_use_ssl: bool = False
+
+    @field_validator("oauth_public_origin")
+    @classmethod
+    def validate_oauth_origin(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        origin = urlsplit(value)
+        local = origin.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (
+            not origin.hostname
+            or origin.username is not None
+            or origin.path
+            or "?" in value
+            or "#" in value
+            or (origin.scheme != "https" and not (local and origin.scheme == "http"))
+        ):
+            raise ValueError(
+                "Set the public frontend origin, using HTTPS outside localhost"
+            )
+        return value
 
     openai_api_key: str = ""
     # Сколько ждать ответа OpenAI (для потока: очередного куска), секунд
@@ -90,6 +122,7 @@ class Settings(BaseSettings):
     kafka_bootstrap_servers: str = "localhost:9094"
     kafka_consumer_group: str = "documind-worker"
     kafka_auto_offset_reset: str = "earliest"
+    worker_metrics_port: int = Field(default=0, ge=0, le=65535)
 
     # Topics
 

@@ -24,7 +24,7 @@ def make_service(conversation: ConversationORM | None = None) -> ConversationSer
 
 def make_conversation() -> ConversationORM:
     return ConversationORM(
-        id=uuid4(), owner_id=OWNER_ID, title="Диалог", created_at=NOW
+        id=uuid4(), owner_id=OWNER_ID, title="Диалог", created_at=NOW, pinned=False
     )
 
 

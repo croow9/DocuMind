@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -285,6 +286,36 @@ async def test_prepare_returns_history_read_before_the_question_is_saved() -> No
     service.session.commit.assert_awaited_once()
 
 
+async def test_retry_uses_the_same_question_without_saving_a_duplicate() -> None:
+    service = make_prepare_service()
+    question_id = uuid4()
+    payload = MessageCreate(question="Как установить?", retry_message_id=question_id)
+    initial = MessageORM(
+        id=question_id,
+        conversation_id=CONVERSATION_ID,
+        role=MessageRole.USER,
+        content=payload.question,
+        search_scope=payload.search_scope(),
+    )
+    service.messages.latest_question.return_value = initial
+    service.messages.history_before.return_value = []
+
+    assert await service.prepare(OWNER_ID, CONVERSATION_ID, payload) == []
+    assert service.question_id == question_id
+    service.messages.history_before.assert_awaited_once()
+    service.messages.create.assert_not_awaited()
+
+    with pytest.raises(HTTPException) as error:
+        await service.prepare(
+            OWNER_ID,
+            CONVERSATION_ID,
+            MessageCreate(
+                question=payload.question, retry_message_id=question_id, web_search=True
+            ),
+        )
+    assert error.value.status_code == 409
+
+
 # --- заголовок диалога по первому вопросу
 
 
@@ -444,6 +475,30 @@ async def test_web_search_failure_becomes_error_event_and_nothing_is_saved() -> 
 
     # клиент уже получил «ищу» и теперь получает ошибку, а не тишину
     assert [e.event for e in events] == ["status", "error"]
+    save.assert_not_awaited()
+
+
+async def test_web_search_deadline_stops_the_search_and_reports_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.chat_service.WEB_SEARCH_TIMEOUT_SECONDS", 0)
+    service, session, save = make_service(FakeChat(), [])
+    cancelled = asyncio.Event()
+
+    async def stalled_provider(*_args: object, **_kwargs: object) -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    service.web.search.side_effect = stalled_provider
+
+    events = await collect_web(service)
+
+    assert [event.event for event in events] == ["status", "error"]
+    assert "Веб-поиск не успел завершиться" in events[-1].data.detail
+    assert cancelled.is_set()
+    session.close.assert_awaited_once()
     save.assert_not_awaited()
 
 

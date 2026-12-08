@@ -14,6 +14,7 @@ class IngestionRequested(BaseModel):
         ...,
     )
     occurred_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    request_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
 class DeadLetter(BaseModel):
