@@ -7,11 +7,15 @@ export function CitationFlight({ origin, number }: { origin?: CitationOrigin; nu
   const ref = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const badge = ref.current
-    const panel = badge?.closest('.workspace')?.querySelector('.right-panel')
+    const workspace = badge?.closest<HTMLElement>('.workspace')
+    const panel = workspace?.querySelector('.right-panel.is-open')
     const card = panel?.querySelector('.source-current')
     const target = card?.querySelector('.source-index')
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
     if (!origin || !badge || !panel || !card || !target || preference.matches || !CSS.supports('offset-path', 'path("M0 0 L1 1")')) return
+    // Both endpoints must be stationary for the badge to meet the source.
+    if (workspace?.getAnimations().some((animation) =>
+      'transitionProperty' in animation && animation.transitionProperty === 'grid-template-columns')) return
 
     const bounds = panel.getBoundingClientRect()
     const source = card.getBoundingClientRect()
@@ -32,6 +36,9 @@ export function CitationFlight({ origin, number }: { origin?: CitationOrigin; nu
     const cancel = () => flight.cancel()
     window.addEventListener('scroll', cancel, { signal: listeners.signal, capture: true })
     window.addEventListener('resize', cancel, { signal: listeners.signal })
+    workspace?.addEventListener('transitionrun', (event) => {
+      if (event.target === workspace && event.propertyName === 'grid-template-columns') cancel()
+    }, { signal: listeners.signal })
     preference.addEventListener('change', cancel, { signal: listeners.signal })
     flight.onfinish = flight.oncancel = () => listeners.abort()
     return () => {

@@ -9,6 +9,7 @@ export type Source = {
   url: string | null
   page_number?: number | null
 }
+export type FeedbackValue = 'up' | 'down'
 export type Message = {
   id: string
   role: 'user' | 'assistant'
@@ -19,6 +20,7 @@ export type Message = {
   search_scope?: SearchScope | null
   reply_to?: string | null
   warning?: string
+  feedback?: FeedbackValue | null
 }
 export type Detail = Conversation & { messages: Message[] }
 export type Document = {
@@ -54,6 +56,9 @@ export type Account = {
   uploaded_files: number
   library_documents: number
   has_password: boolean
+  questions_count: number
+  positive_ratings: number
+  negative_ratings: number
 }
 
 export type OAuthProvider = 'google' | 'github'
@@ -158,6 +163,8 @@ export const api = {
     request(`/conversations/${id}`, token, { method: 'DELETE' }),
   updateConversation: (token: string, id: string, changes: { title?: string; pinned?: boolean }) =>
     json<Conversation>(`/conversations/${id}`, token, payload(changes, 'PATCH')),
+  setFeedback: (token: string, conversationId: string, messageId: string, feedback: FeedbackValue | null) =>
+    json<{ feedback: FeedbackValue | null }>(`/conversations/${conversationId}/messages/${messageId}/feedback`, token, payload({ feedback }, 'PUT')),
   documents: (token: string) => all<Document>('/documents', token),
   upload: (token: string, file: File) => {
     const body = new FormData()
@@ -179,7 +186,7 @@ export const api = {
       page: citation?.page_number ?? (Number(response.headers.get('X-PDF-Page')) || null),
     }
   },
-  profiles: (token: string) => json<Profile[]>('/web-profiles', token),
+  profiles: () => json<Profile[]>('/web-profiles'),
   ownProfiles: (token: string) => json<OwnProfile[]>('/my-web-profiles', token),
   saveProfile: (token: string, profile: ProfileInput, id?: string) =>
     id ? json<OwnProfile>(`/my-web-profiles/${id}`, token, payload(profile, 'PATCH'))

@@ -177,7 +177,9 @@ export function AuthPage({ mode, returnPath, oauthReturnPath, expiredEmail, reas
         </a>
         <button className="icon-button auth-theme" type="button" onClick={onTheme}
           aria-label={dark ? 'Включить светлую тему' : 'Включить тёмную тему'}>
-          {dark ? <Sun size={19} aria-hidden /> : <Moon size={18} aria-hidden />}
+          <span className="toggle-glyph theme-glyph" data-flipped={dark} aria-hidden="true">
+            <Moon size={18} /><Sun size={19} />
+          </span>
         </button>
       </header>
       <div className="auth-main-content">
@@ -197,7 +199,7 @@ export function AuthPage({ mode, returnPath, oauthReturnPath, expiredEmail, reas
                 }}>{next === 'login' ? 'Вход' : 'Регистрация'}</a>)}
             </nav>
             <div className="auth-intro">
-              <h1 ref={heading} tabIndex={-1}>{register ? 'Создайте аккаунт' : 'Войдите в DocuMind'}</h1>
+              <h1 ref={heading} tabIndex={-1}><span key={mode}>{register ? 'Создайте аккаунт' : 'Войдите в DocuMind'}</span></h1>
               <p>{reason || (register ? 'Загружайте документы и сохраняйте диалоги с источниками.'
                 : expiredEmail ? 'Сессия истекла. Войдите снова, чтобы продолжить.'
                 : 'Откройте свою библиотеку и продолжите диалоги.')}</p>
@@ -220,7 +222,9 @@ export function AuthPage({ mode, returnPath, oauthReturnPath, expiredEmail, reas
                     onChange={(event) => { setPassword(event.target.value); setPasswordError(false); setError('') }} />
                   <button className="icon-button" type="button" onClick={() => setVisible(!visible)}
                     aria-label={visible ? 'Скрыть пароль' : 'Показать пароль'}>
-                    {visible ? <EyeOff size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
+                    <span className="toggle-glyph" data-flipped={visible} aria-hidden="true">
+                      <Eye size={19} /><EyeOff size={19} />
+                    </span>
                   </button>
                 </div>
                 {register && <small id="auth-password-hint">Не менее 8 символов</small>}

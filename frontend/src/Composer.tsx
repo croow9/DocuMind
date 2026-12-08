@@ -59,7 +59,7 @@ export function Composer({
   }
 
   return (
-    <form className="composer" onSubmit={submit} aria-label="Задать вопрос">
+    <form className="composer" data-streaming={streaming} onSubmit={submit} aria-label="Задать вопрос">
       <textarea ref={input} rows={2} maxLength={2000} aria-label="Ваш вопрос" value={draft}
         onChange={(event) => onDraft(event.target.value)} onKeyDown={keyboard}
         placeholder={demo ? 'Спросите о релизах, HTTP 429 или инцидентах…' : scope.mode === 'documents' ? 'Задайте вопрос по документам…'
@@ -79,7 +79,7 @@ export function Composer({
             Где искать<ChevronDown size={14} aria-hidden />
           </button>
           <span id="selected-search-scope" className="sr-only">{scopeLabel}</span>
-          {open && <div className="scope-menu" id="search-scope">
+          <div className="scope-menu" id="search-scope" hidden={!open} inert={!open}>
             <div className="segmented scope-modes" aria-label="Где искать">
               <button type="button" aria-pressed={scope.mode === 'documents'}
                 onClick={() => chooseMode('documents')}>Документы</button>
@@ -113,7 +113,7 @@ export function Composer({
                 {ownProfiles.map((item) => <option key={item.id} value={`own:${item.id}`}>{item.title}</option>)}
               </select>
             </label>}
-          </div>}
+          </div>
         </div>
         <span className="composer-spacer" />
         {draft.length >= 1800 && <span className="character-count">{draft.length}/2000</span>}

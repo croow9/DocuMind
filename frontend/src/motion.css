@@ -77,6 +77,11 @@
   font-size: .75rem; font-weight: 700;
 }
 
+.toggle-glyph { display: inline-grid; place-items: center; }
+.toggle-glyph > svg { grid-area: 1 / 1; }
+.toggle-glyph > :last-child, .toggle-glyph[data-flipped='true'] > :first-child { opacity: 0; }
+.toggle-glyph[data-flipped='true'] > :last-child { opacity: 1; }
+
 @media (prefers-reduced-motion: no-preference) {
   .welcome[data-intro='true'] .leaf-back { animation: file-back 620ms var(--ease-out) backwards; }
   .welcome[data-intro='true'] .leaf-middle { animation: file-middle 620ms 40ms var(--ease-out) backwards; }
@@ -109,6 +114,8 @@
   @keyframes read-line { 0%, 62%, 100% { opacity: .5; transform: scaleX(.68); } 32% { opacity: 1; transform: none; } }
   .reading-stage, .incoming-answer { animation: stage-in 160ms var(--ease-out); }
   @keyframes stage-in { from { opacity: .45; } }
+  .incoming-question { animation: question-in 200ms var(--ease-out); }
+  @keyframes question-in { from { opacity: .65; translate: 5px 5px; } }
 
   .copy-glyph > *, .copy-label > * { transition: opacity 125ms ease, transform 160ms var(--ease-out); }
   .copy-glyph > :last-child { transform: scale(.85); }
@@ -132,103 +139,148 @@
   }
   .export-options:popover-open { opacity: 1; transform: none; pointer-events: auto; }
   .starter-menu { transform-origin: top left; }
+  .history-row-menu.export-options { transform-origin: right center; }
   @starting-style { .export-options:popover-open { opacity: 0; transform: scale(.97); } }
-  .scope-menu {
-    transform-origin: bottom left;
-    transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
-    @starting-style { opacity: 0; transform: translateY(3px) scale(.98); }
+  .history-delete {
+    transition: opacity 140ms ease, color 140ms ease, background-color 140ms ease, transform 150ms var(--ease-out);
   }
+  .history-delete:active { transform: scale(.96); }
+  .scope-menu {
+    opacity: 1; transform: none; transform-origin: 90px bottom;
+    transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out), display 150ms allow-discrete;
+  }
+  .scope-menu[hidden] { opacity: 0; transform: translateY(3px) scale(.98); pointer-events: none; }
+  @starting-style { .scope-menu:not([hidden]) { opacity: 0; transform: translateY(3px) scale(.98); } }
+  @media (max-width: 759px) {
+    .scope-menu { transform-origin: min(165px, 85%) bottom; }
+  }
+
+  /* Keep the native top layer drawing during exit while releasing focus immediately. */
+  .dialog {
+    opacity: 0; transform: scale(.975); pointer-events: none;
+    transition: opacity 160ms var(--ease-out), transform 170ms var(--ease-out),
+      display 170ms allow-discrete, overlay 170ms allow-discrete;
+  }
+  .dialog[open] { opacity: 1; transform: none; pointer-events: auto; }
+  .dialog::backdrop {
+    opacity: 0; pointer-events: none;
+    transition: opacity 160ms var(--ease-out), display 170ms allow-discrete, overlay 170ms allow-discrete;
+  }
+  .dialog[open]::backdrop { opacity: 1; pointer-events: auto; }
   .drawer-left { --drawer-from: -100%; }
   .drawer-right { --drawer-from: 100%; }
-  .dialog {
-    opacity: 1; transform: none;
-    transition: opacity 170ms var(--ease-out), transform 170ms var(--ease-out);
-  }
-  .dialog[data-state='closing'] { opacity: 0; transform: scale(.975); pointer-events: none; }
-  .dialog::backdrop { transition: opacity 160ms var(--ease-out); }
-  .dialog[data-state='closing']::backdrop { opacity: 0; }
-  @starting-style {
-    .dialog[data-state='open'] { opacity: 0; transform: scale(.975); }
-    .dialog[data-state='open']::backdrop { opacity: 0; }
-  }
   .drawer {
-    transform: translateX(var(--drawer-from)); opacity: 0; pointer-events: none;
-    transition: transform 240ms cubic-bezier(.32,.72,0,1), opacity 220ms var(--ease-out);
+    transform: translateX(var(--drawer-from)); opacity: 1;
+    transition: transform 200ms var(--ease-drawer), display 200ms allow-discrete, overlay 200ms allow-discrete;
   }
-  .drawer[data-state='open'] { transform: none; opacity: 1; pointer-events: auto; }
-  .drawer[data-state='closing'] { transform: translateX(var(--drawer-from)); opacity: 0; }
-  .drawer::backdrop {
-    opacity: 0; pointer-events: none;
-    transition: opacity 220ms var(--ease-out);
-  }
-  .drawer[data-state='open']::backdrop { opacity: 1; pointer-events: auto; }
-  .drawer[data-state='closing']::backdrop { opacity: 0; }
+  .drawer[open], .drawer[open]::backdrop { transition-duration: 240ms; }
+  .drawer::backdrop { transition-duration: 200ms; }
   @starting-style {
-    .drawer[data-state='open'] { transform: translateX(var(--drawer-from)); opacity: 0; }
-    .drawer[data-state='open']::backdrop { opacity: 0; }
+    .dialog[open] { opacity: 0; transform: scale(.975); }
+    .drawer[open] { opacity: 1; transform: translateX(var(--drawer-from)); }
+    .dialog[open]::backdrop { opacity: 0; }
   }
 
-  /* Keep section changes inside the stable shell: only the page surface moves. */
-  .workspace { transition: grid-template-columns 300ms var(--ease-out); }
-  .page-view { animation: page-enter 220ms var(--ease-out) both; }
-  @keyframes page-enter {
-    from { opacity: .58; transform: translateY(5px); }
+  @media (min-width: 760px) {
+    /* Resize only the shell tracks. The source panel itself keeps readable lines. */
+    .workspace { transition: grid-template-columns 240ms var(--ease-drawer); }
+  }
+  .page-entering { animation: section-in 180ms var(--ease-out); }
+  .manage-main .page-entering { animation: section-fade 140ms var(--ease-out); }
+  @keyframes section-in { from { opacity: .8; translate: 0 4px; } }
+  @keyframes section-fade { from { opacity: .8; } }
+
+  .sidebar-content :is(.sidebar-label, .wordmark, .account-copy, .account-chevron, .history-heading h2, .history-entries) {
+    transition: opacity 160ms var(--ease-out);
+  }
+  .main-nav, .main-nav button { position: relative; }
+  .main-nav button.selected { background: transparent; }
+  .main-nav::before {
+    content: ''; position: absolute; inset: 0 3px auto; height: 43px; border-radius: 8px;
+    background: var(--rail-selected); pointer-events: none;
+    transition: transform 190ms var(--ease-out), opacity 120ms var(--ease-out);
+  }
+  .main-nav[data-page='library']::before { transform: translateY(47px); }
+  .main-nav[data-page='profiles']::before { transform: translateY(94px); }
+  .main-nav[data-page='account']::before { opacity: 0; }
+  .main-nav button, .history li, .account, .panel-tabs > button, .segmented button {
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+  .segmented:not(.scope-modes) { position: relative; }
+  .segmented:not(.scope-modes) > button { position: relative; }
+  .segmented:not(.scope-modes) > button[aria-pressed='true'] { background: transparent; }
+  .segmented:not(.scope-modes)::before {
+    content: ''; position: absolute; inset: 4px auto 4px 4px; width: calc(50% - 6px);
+    border-radius: 6px; background: var(--surface); pointer-events: none;
+    transition: transform 170ms var(--ease-out);
+  }
+  .segmented:not(.scope-modes):has(> button:nth-child(2)[aria-pressed='true'])::before {
+    transform: translateX(calc(100% + 4px));
   }
 
-  /* The rail is laid out from fixed left paddings, so glyphs do not jump
-     while labels fade and the column narrows. */
-  .sidebar-label, .wordmark, .account-copy {
-    transition: max-width 260ms var(--ease-out), opacity 140ms var(--ease-out),
-      transform 190ms var(--ease-out), margin 260ms var(--ease-out), visibility 0s linear 0s;
-  }
-  .sidebar-compact .sidebar-label, .sidebar-compact .wordmark, .sidebar-compact .account-copy {
-    transform: translateX(-3px);
-    transition: max-width 260ms var(--ease-out), opacity 120ms var(--ease-out),
-      transform 190ms var(--ease-out), margin 260ms var(--ease-out), visibility 0s linear 150ms;
-  }
-  .brand, .new-chat, .account { transition: gap 260ms var(--ease-out); }
-  .main-nav button, .history li, .account, .panel-tabs > button {
-    transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
-  }
-  .history h2, .history > p, .history > ul, .history-examples {
-    transition: opacity 140ms var(--ease-out), visibility 0s linear 0s;
-  }
-  .sidebar-compact .history h2, .sidebar-compact .history > p,
-  .sidebar-compact .history > ul, .sidebar-compact .history-examples {
-    transition: opacity 120ms var(--ease-out), visibility 0s linear 160ms;
-  }
-
-  /* The panel track and the surface move together. Closing mid-flight simply
-     reverses the same transition, so repeated clicks never leave a layer behind. */
   .right-panel-surface {
-    transition: transform 260ms var(--ease-out), opacity 200ms var(--ease-out);
-    will-change: transform, opacity;
+    transition: transform 240ms var(--ease-drawer), opacity 170ms var(--ease-out);
   }
-  .panel-stage[data-origin='right'] { animation: panel-content-right 200ms var(--ease-out) both; }
-  .panel-stage[data-origin='left'] { animation: panel-content-left 200ms var(--ease-out) both; }
-  .drawer .panel-stage { animation: none; }
-  .drawer .panel-stage[data-origin='right'] { animation: panel-fade 170ms var(--ease-out) both; }
-  @keyframes panel-content-right {
-    from { opacity: .45; transform: translateX(9px); }
-  }
-  @keyframes panel-content-left {
-    from { opacity: .45; transform: translateX(-7px); }
-  }
-  /* Opacity only: the citation badge must land on a stationary source card. */
-  .panel-view[data-direction='right'] { animation: panel-fade 170ms var(--ease-out) both; }
-  .panel-view[data-direction='left'] { animation: panel-fade 170ms var(--ease-out) both; }
-  @keyframes panel-fade { from { opacity: .35; } }
+  .panel-stage-tool { animation: tool-in 180ms var(--ease-out); }
+  .drawer .panel-stage-tool, .panel-view { animation: panel-fade 140ms var(--ease-out); }
+  @keyframes tool-in { from { opacity: .75; translate: 4px 0; } }
+  @keyframes panel-fade { from { opacity: .75; } }
 
   .inline-sources-slot {
     display: grid; grid-template-rows: 1fr; min-width: 0;
-    transition: grid-template-rows 190ms var(--ease-out), opacity 150ms var(--ease-out);
+    transition: grid-template-rows 180ms var(--ease-out), opacity 150ms var(--ease-out);
   }
-  .inline-sources-slot.is-closing { grid-template-rows: 0fr; opacity: 0; }
-  .inline-sources-slot > * { min-height: 0; overflow: hidden; }
+  .inline-sources-slot[data-open='false'] { grid-template-rows: 0fr; opacity: 0; }
+  .inline-sources-body { min-height: 0; overflow: clip; }
   @starting-style {
-    .inline-sources-slot.is-open { grid-template-rows: 0fr; opacity: 0; }
+    .inline-sources-slot[data-open='true'] { grid-template-rows: 0fr; opacity: 0; }
   }
-  .inline-sources-slot.is-open .inline-citations { animation: inline-sources-in 220ms var(--ease-out) both; }
-  .inline-sources-slot.is-closing .inline-citations { margin-top: 0; transition: margin-top 190ms var(--ease-out); }
-  @keyframes inline-sources-in { from { opacity: .3; transform: translateY(-5px); } }
+
+  .toggle-glyph > svg { transition: opacity 130ms ease, transform 160ms var(--ease-out); }
+  .theme-glyph > :first-child { transform: rotate(0deg) scale(1); }
+  .theme-glyph > :last-child { transform: rotate(-24deg) scale(.9); }
+  .theme-glyph[data-flipped='true'] > :first-child { transform: rotate(24deg) scale(.9); }
+  .theme-glyph[data-flipped='true'] > :last-child { transform: none; }
+  .auth-intro h1 > span { display: inline-block; animation: section-in 160ms var(--ease-out); }
+  .composer, .source-card { transition: border-color 140ms ease; }
+  .composer::before {
+    content: ''; position: absolute; inset: -2px; border: 2px solid var(--focus); border-radius: 15px;
+    opacity: 0; pointer-events: none; transition: opacity 150ms ease;
+  }
+  .composer:focus-within::before { opacity: .2; }
+  .composer[data-streaming='true'] .send-button > svg { animation: stop-icon-in 170ms var(--ease-out); }
+  @keyframes stop-icon-in { from { opacity: .5; scale: .85; } }
+  .source-card::before { transform: scaleY(.65); transition: opacity 140ms ease, transform 170ms var(--ease-out); }
+  .source-card.source-current::before { transform: none; }
+  .citation, .source-index { transition: color 140ms ease, background-color 140ms ease; }
+  .document-check path, .document-check polyline {
+    stroke-dasharray: 24; stroke-dashoffset: 0; animation: check-in 240ms var(--ease-out);
+  }
+  @keyframes check-in { from { stroke-dashoffset: 24; } }
+  .upload-stack > *, .profile-open > svg { transition: transform 170ms var(--ease-out); }
+  .dropzone, .profile-open { transition: background-color 140ms ease, border-color 140ms ease; }
+  .toast-region span { animation: toast-in 200ms var(--ease-out); }
+  @keyframes toast-in { from { opacity: 0; translate: 0 7px; } }
+
+  @media (hover: hover) and (pointer: fine) {
+    .document-row:has(.document-open) { transition: background-color 140ms ease; }
+    .document-row:has(.document-open:is(:hover, :focus-visible)) { background-color: var(--accent-quiet); }
+    .file-icon, .panel-action > svg, .workspace-tool-head button > svg {
+      transition: translate 150ms var(--ease-out);
+    }
+    .document-row:has(.document-open:hover) .file-icon { translate: 0 -2px; }
+    .panel-action:hover > svg { translate: 2px 0; }
+    .workspace-tool-head button:first-child:hover > svg { translate: -2px 0; }
+    .dropzone:not(.dragging, :disabled):hover .upload-stack > span { transform: translateY(-3px); }
+    .profile-open:hover > svg { transform: translateX(3px); }
+    .archive-leaf, .leaf-reference { transition: transform 240ms var(--ease-out); }
+    .welcome-hero:hover .leaf-back { transform: translate(-20%, 1%) rotate(-22deg); }
+    .welcome-hero:hover .leaf-middle { transform: translate(-8%, -3%) rotate(-9deg); }
+    .welcome-hero:hover .leaf-front { transform: translate(3%, -4%) rotate(9deg); }
+    .welcome-hero:hover .leaf-reference { transform: translateX(12%); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inline-sources-slot[data-open='false'] { display: none; }
 }

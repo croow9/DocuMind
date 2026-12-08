@@ -1,6 +1,6 @@
 import {
   BookOpen, ChevronDown, ChevronRight, CircleAlert, History, LoaderCircle, Menu, Moon,
-  PanelLeftClose, PanelLeftOpen, PanelRightOpen, Pencil, RotateCcw, Sun, Upload, X,
+  PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, Sun, Upload, X,
 } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AccountPage } from './AccountPage'
@@ -282,7 +282,7 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
   const {
     active, documents, error, resourceError, loadingResources, history, profiles, ownProfiles, loadingConversation, unavailable,
     messages, scope, stage, steps, streaming, newConversation, openConversation, refresh, report, send, stop, updateConversation, demoDetails,
-    setError, setScope, setDocuments, setHistory, setOwnProfiles,
+    setError, setScope, setDocuments, setHistory, setOwnProfiles, setFeedback,
   } = state
   const desktopNav = useMedia('(min-width: 760px)')
   const desktopPanel = useMedia('(min-width: 1120px)')
@@ -314,6 +314,10 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
   const textarea = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
+  const chatScrollTop = useRef(0)
+  const previousPage = useRef(page)
+  const mainContent = useRef<HTMLElement>(null)
+  const pageView = useRef<HTMLDivElement>(null)
   const panelOpenButton = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLElement>(null)
   const panelReturnFocus = useRef(false)
@@ -322,6 +326,7 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
   const toolReturnFocus = useRef(false)
   const drawerReturnFocus = useRef(false)
   const incomingAnswerIndex = useRef<number | null>(null)
+  const incomingQuestionIndex = useRef<number | null>(null)
   const materialsTrigger = useRef<(() => HTMLElement | null) | null>(null)
   const inlineTrigger = useRef<(() => HTMLElement | null) | null>(null)
   const stickToEnd = useRef(true)
@@ -400,8 +405,27 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
 
   useLayoutEffect(() => {
     const view = scrollArea.current
-    if (view && messages.length && stickToEnd.current) view.scrollTop = view.scrollHeight
+    if (view && messages.length) {
+      view.scrollTop = stickToEnd.current ? view.scrollHeight : chatScrollTop.current
+    }
   }, [messages, stage, page])
+
+  useLayoutEffect(() => {
+    if (previousPage.current === page) return
+    previousPage.current = page
+    if (mainContent.current) mainContent.current.scrollTop = 0
+    pageView.current?.classList.add('page-entering')
+  }, [page])
+
+  useEffect(() => {
+    const view = scrollArea.current
+    if (!view || linkedAnswer) return
+    const observer = new ResizeObserver(() => {
+      if (stickToEnd.current) view.scrollTop = view.scrollHeight
+    })
+    observer.observe(view)
+    return () => observer.disconnect()
+  }, [page, linkedAnswer])
 
   function navigate(next: Page, target?: string) {
     setDrawer(null)
@@ -422,17 +446,25 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
 
   function resetChatTools() {
     incomingAnswerIndex.current = null
+    incomingQuestionIndex.current = null
     setEditing(null)
     setTool(null)
     setSelectedSource(null)
     setPanelTab('documents')
     stickToEnd.current = true
+    chatScrollTop.current = 0
   }
 
   function revealIncomingAnswer(element: HTMLElement, index: number) {
     if (incomingAnswerIndex.current !== index) return
     incomingAnswerIndex.current = null
     element.classList.add('incoming-answer')
+  }
+
+  function revealIncomingQuestion(element: HTMLDivElement | null) {
+    if (!element || incomingQuestionIndex.current === null) return
+    incomingQuestionIndex.current = null
+    element.classList.add('incoming-question')
   }
 
   function startNew() {
@@ -486,7 +518,9 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
     setSelectedSource(null)
     const findTrigger = inlineTrigger.current
     inlineTrigger.current = null
-    requestAnimationFrame(() => findTrigger?.()?.focus({ preventScroll: true }))
+    requestAnimationFrame(() => {
+      if (!inlineTrigger.current) findTrigger?.()?.focus({ preventScroll: true })
+    })
   }
 
   function closePanel() {
@@ -562,6 +596,7 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
 
   function submit(question: string, action?: TurnAction, newScope?: Scope) {
     if (!question.trim() || loadingConversation || streaming || unavailable) return
+    incomingQuestionIndex.current = action?.mode === 'retry' ? null : messages.length
     incomingAnswerIndex.current = messages.length + (action?.mode === 'retry' ? 0 : 1)
     stickToEnd.current = true
     if (action?.mode !== 'retry') {
@@ -632,7 +667,7 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
         : `draft:${tool.key}`
     : 'materials'
   const materials = (inDrawer: boolean) => <div className={`panel-stage${tool ? ' panel-stage-tool' : ''}`}
-    key={panelStageKey} data-origin={tool ? 'right' : 'left'}>
+    key={panelStageKey}>
     {tool ? <WorkspaceTool
       title={tool.kind === 'pdf' ? tool.source.document_title : tool.kind === 'source' ? tool.title : 'Черновик'} drawer={inDrawer}
       onBack={() => {
@@ -686,7 +721,7 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
   useEffect(() => {
     if (!tool || !toolFocus.current) return
     const target = panel.current?.querySelector<HTMLElement>('.workspace-tool-head button')
-      ?? document.querySelector<HTMLElement>('.drawer-right .workspace-tool-head button')
+      ?? document.querySelector<HTMLElement>('.drawer-right[open] .workspace-tool-head button')
     if (!target) return
     toolFocus.current = false
     target.focus({ preventScroll: true })
@@ -707,7 +742,7 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
     }
   }, [tool, showAside, selectedSource, drawer])
 
-  return <div className={`workspace${showAside ? ' with-materials' : ''}${compactSidebar ? ' with-compact-sidebar' : ''}${tool && showAside ? ' with-tool' : ''}`}>
+  return <div className={`workspace${showAside ? ' with-materials' : ''}${compactSidebar ? ' with-compact-sidebar' : ''}${tool ? ' with-tool' : ''}`}>
     <a className="skip-link" href="#workspace-main">К содержимому</a>
     {desktopNav && <aside id="workspace-sidebar" className="sidebar">{sidebar}</aside>}
     <header className="topbar">
@@ -715,7 +750,9 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
         {desktopNav ? <button className="icon-button sidebar-toggle" type="button" aria-expanded={!sidebarCollapsed}
           aria-controls="workspace-sidebar" aria-label={sidebarCollapsed ? 'Развернуть боковую панель' : 'Свернуть боковую панель'}
           title={sidebarCollapsed ? 'Развернуть боковую панель' : 'Свернуть боковую панель'} onClick={toggleSidebar}>
-          {sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+          <span className="toggle-glyph" data-flipped={sidebarCollapsed} aria-hidden="true">
+            <PanelLeftClose size={19} /><PanelLeftOpen size={19} />
+          </span>
         </button> : <button className="icon-button mobile-nav" type="button" aria-label="Открыть меню" onClick={() => setDrawer('nav')}><Menu size={22} /></button>}
         <div className="breadcrumb"><BookOpen size={17} strokeWidth={1.75} /><span className="breadcrumb-root">Рабочее пространство</span>
           <ChevronRight className="breadcrumb-separator" size={14} /><strong title={headerTitle}>{headerTitle}</strong></div>
@@ -728,21 +765,29 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
           permalink={{ url: location.origin + chatPath(active.id), label: 'Копировать ссылку на диалог', onError: copyError }} />}
         <button className="icon-button" type="button" onClick={onTheme}
           title={dark ? 'Светлая тема' : 'Тёмная тема'} aria-label={dark ? 'Включить светлую тему' : 'Включить тёмную тему'}>
-          {dark ? <Sun size={19} /> : <Moon size={18} />}
+          <span className="toggle-glyph theme-glyph" data-flipped={dark} aria-hidden="true">
+            <Moon size={18} /><Sun size={19} />
+          </span>
         </button>
-        {page === 'chat' && !showAside && <button ref={panelOpenButton} className="icon-button" type="button" aria-label="Открыть рабочие материалы"
+        {page === 'chat' && <button ref={panelOpenButton} className="icon-button" type="button"
+          aria-expanded={showAside || drawer === 'materials'}
+          aria-controls={desktopPanel ? 'workspace-materials' : undefined}
+          aria-label={showAside ? 'Скрыть панель материалов' : 'Открыть рабочие материалы'}
           onClick={(event) => {
-            if (desktopPanel) { panelOpenFromButton.current = true; setPanelVisible(true) }
+            if (showAside) setPanelVisible(false)
+            else if (desktopPanel) { panelOpenFromButton.current = true; setPanelVisible(true) }
             else {
               const opener = event.currentTarget
               materialsTrigger.current = () => opener
               setDrawer('materials')
             }
-          }}><PanelRightOpen size={20} /></button>}
+          }}><span className="toggle-glyph" data-flipped={showAside} aria-hidden="true">
+            <PanelRightOpen size={20} /><PanelRightClose size={20} />
+          </span></button>}
         {!session && <button className="button secondary guest-login" type="button" onClick={() => onSignIn()}>Войти</button>}
       </div>
     </header>
-    <main id="workspace-main" tabIndex={-1} className={`main ${page === 'chat' ? 'chat-main' : 'manage-main'}${atStart ? ' chat-start' : ''}`}>
+    <main id="workspace-main" ref={mainContent} tabIndex={-1} className={`main ${page === 'chat' ? 'chat-main' : 'manage-main'}${atStart ? ' chat-start' : ''}`}>
       {showingError && <div className="app-alert" role="alert">
         <CircleAlert size={18} /><span>{showingError}</span>
         {!error && <button className="text-button" type="button" onClick={() => void refresh()}>Повторить</button>}
@@ -752,10 +797,11 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
           </button>}
         {error && <button className="icon-button" type="button" onClick={() => setError('')} aria-label="Скрыть сообщение"><X size={16} /></button>}
       </div>}
-      <div className={`page-view page-view-${page}`} key={page}>
+      <div className="page-view" ref={pageView} key={page}>
       {page === 'chat' && <>
         <div ref={scrollArea} className="chat-scroll" onScroll={(event) => {
           const view = event.currentTarget
+          chatScrollTop.current = view.scrollTop
           stickToEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 110
         }}>
           {loadingConversation ? <p className="chat-status" role="status"><LoaderCircle className="spin" size={19} /> Загружаю диалог…</p>
@@ -766,7 +812,8 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
                 <History size={19} />{error ? 'Откройте диалог повторно из истории.' : 'Задайте первый вопрос в этом диалоге.'}
               </p>}
               {messages.map((item, index) => {
-                if (item.role === 'user') return <div className="user-message" key={item.id}>
+                if (item.role === 'user') return <div className="user-message" key={item.id}
+                  ref={incomingQuestionIndex.current === index ? revealIncomingQuestion : undefined}>
                   <div className="prompt-heading"><span>{item.reply_to ? 'Вы · изменённый вопрос' : 'Вы'}</span>
                     <div className="prompt-actions">
                       {latestQuestion?.id === item.id && <>
@@ -801,6 +848,7 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
                       selectedCitation={sourcesOpen ? selection?.number : undefined} sourcesOpen={sourcesOpen}
                       onCitation={(number, trigger, pointer) => showSource(item, number, trigger, pointer)} onSources={(trigger) => showSource(item, undefined, trigger)}
                       onCopyError={copyError} onExportError={exportError} onDraft={(trigger) => openDraft(item, trigger)}
+                      onFeedback={token && active ? (value) => setFeedback(item.id, value) : undefined}
                       onSearchAll={!streaming && item.reply_to && item.content.trim() === filteredAnswer ? () => searchAll(item) : undefined} />
                   </Suspense>
                 </AsyncContent>
@@ -822,10 +870,14 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
       {page === 'library' && <LibraryPage documents={documents} demo={!session} uploading={uploading}
         loading={loadingResources} onUpload={chooseFiles} onFiles={(files) => void uploadFiles(files)}
         onDelete={(item) => setDeleting({ type: 'document', item })} onOpen={setPreviewedDocument} />}
-      {page === 'profiles' && <ProfilesPage presets={profiles} own={ownProfiles} demo={!session}
+      {page === 'profiles' && <ProfilesPage presets={profiles} own={ownProfiles} demo={!session} loading={loadingResources}
         onNew={() => { if (session) setProfileEdit({ item: null }); else onSignIn('Войдите, чтобы создать свой список сайтов.') }}
         onEdit={(item) => setProfileEdit({ item })} onDelete={(item) => setDeleting({ type: 'profile', item })}
         onUse={(profile, personal) => {
+          if (!session) {
+            onSignIn('Войдите, чтобы искать по выбранному списку сайтов.')
+            return
+          }
           navigate('chat')
           setScope({ mode: 'web', profile, personal })
           requestAnimationFrame(() => textarea.current?.focus())
@@ -835,11 +887,11 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
         onExpired={onExpired} onSignOut={() => { navigate('chat'); onSignOut() }} />}
       </div>
     </main>
-    {desktopPanel && <aside ref={panel} tabIndex={-1} className={`right-panel${showAside ? ' is-open' : ''}`} aria-label="Рабочие материалы"
+    {desktopPanel && <aside id="workspace-materials" ref={panel} tabIndex={-1} className={`right-panel${showAside ? ' is-open' : ''}`} aria-label="Рабочие материалы"
       aria-hidden={!showAside} inert={!showAside}>
       <div className="right-panel-surface">{materials(false)}</div>
     </aside>}
-    <CitationFlight origin={selectedSource?.origin} number={selectedSource?.number} />
+    <CitationFlight origin={showAside && panelTab === 'sources' && !tool ? selectedSource?.origin : undefined} number={selectedSource?.number} />
     {!desktopNav && <Dialog open={drawer === 'nav'} title="Меню" className="drawer drawer-left" onClose={() => setDrawer(null)}>{sidebar}</Dialog>}
     {!desktopPanel && <Dialog open={drawer === 'materials'} title="Рабочие материалы"
       className={`drawer drawer-right${tool ? ' drawer-tool' : ''}`}
@@ -850,10 +902,10 @@ function Workspace({ session, authOpen, dark, onTheme, onSignIn, onSignOut, onEx
         materialsTrigger.current = null
         if (restore) findTrigger?.()?.focus({ preventScroll: true })
       }}>{materials(true)}</Dialog>}
-    {preview && <Dialog title={preview.title} className="document-preview" onClose={() => setPreviewedDocument(null)}>
-      {token ? <LibraryReader key={preview.id} document={preview} token={token} onExpired={onExpired} />
-        : <SourceReader key={preview.id} documentId={preview.id} onExpired={onExpired} />}
-    </Dialog>}
+    <Dialog open={Boolean(preview)} title={preview?.title ?? ''} className="document-preview" onClose={() => setPreviewedDocument(null)}>
+      {preview && (token ? <LibraryReader key={preview.id} document={preview} token={token} onExpired={onExpired} />
+        : <SourceReader key={preview.id} documentId={preview.id} onExpired={onExpired} />)}
+    </Dialog>
     <input className="sr-only" type="file" ref={fileInput} tabIndex={-1} aria-label="Выбрать файлы"
       accept=".pdf,.md,.markdown,.txt" multiple onChange={(event) => {
         void uploadFiles(Array.from(event.target.files ?? []))

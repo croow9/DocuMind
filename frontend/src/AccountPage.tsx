@@ -1,4 +1,4 @@
-import { CalendarDays, Check, FileStack, FolderOpen, KeyRound, LoaderCircle, LogOut, UserRound } from 'lucide-react'
+import { CalendarDays, Check, FileStack, FolderOpen, KeyRound, LoaderCircle, LogOut, MessageSquare, ThumbsDown, ThumbsUp, UserRound } from 'lucide-react'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorText } from './api'
@@ -86,6 +86,11 @@ export function AccountPage({ account, loadError, token, retry, onAccount, onPas
         <dl className="account-stats">
           <div><dt><FileStack size={17} aria-hidden />Загружено файлов</dt><dd>{account.uploaded_files}</dd></div>
           <div><dt><FolderOpen size={17} aria-hidden />Документов в библиотеке</dt><dd>{account.library_documents}</dd></div>
+          <div><dt><MessageSquare size={17} aria-hidden />Вопросов в диалогах</dt><dd>{account.questions_count}</dd></div>
+          <div><dt>Оценки ответов</dt><dd className="account-ratings">
+            <span><ThumbsUp size={16} aria-hidden /><span className="sr-only">Помогли</span>{account.positive_ratings}</span>
+            <span><ThumbsDown size={16} aria-hidden /><span className="sr-only">Не помогли</span>{account.negative_ratings}</span>
+          </dd></div>
         </dl>
       </section>
       <section className="account-settings" aria-labelledby="name-heading">

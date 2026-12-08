@@ -1,8 +1,9 @@
 import { LoaderCircle, X } from 'lucide-react'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { errorText } from './api'
 import type { OwnProfile, ProfileInput } from './api'
+import { afterTransitions } from './transitions'
 
 export function Dialog({ title, children, onClose, className = '', open = true, onClosed }: {
   title: string; children: ReactNode; onClose: () => void; className?: string; open?: boolean
@@ -10,44 +11,38 @@ export function Dialog({ title, children, onClose, className = '', open = true, 
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  const [mounted, setMounted] = useState(open)
-  const closed = useRef(onClosed)
-  closed.current = onClosed
+  const [retained, setRetained] = useState(false)
+  const last = useRef({ title, className, children })
+  const closed = useEffectEvent(() => onClosed?.())
 
   useLayoutEffect(() => {
-    if (open) setMounted(true)
-  }, [open])
+    if (open) last.current = { title, className, children }
+  }, [open, title, className, children])
 
   useLayoutEffect(() => {
     const dialog = ref.current
-    if (!dialog || !mounted) return
+    if (!dialog) return
     if (open) {
-      if (!dialog.open) dialog.showModal()
-      return
+      dialog.showModal()
+      setRetained(true)
+      return () => { dialog.close() }
     }
-    // Keep the native top layer alive while the exit animation runs. Closing it
-    // immediately would remove the backdrop and leave no transition to play.
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const delay = reduced ? 0 : className.includes('drawer') ? 270 : 190
-    const timer = window.setTimeout(() => {
-      if (dialog.open) dialog.close()
-      setMounted(false)
-      closed.current?.()
-    }, delay)
-    return () => window.clearTimeout(timer)
-  }, [open, mounted, className])
+    // The top-layer CSS exit can keep drawing after the native modal releases focus.
+    closed()
+    return afterTransitions(dialog, () => setRetained(false))
+  }, [open])
 
-  if (!mounted) return null
-  return <dialog ref={ref} aria-labelledby={titleId} className={`dialog ${className}`}
-    data-state={open ? 'open' : 'closing'}
+  if (!open && !retained) return null
+  const content = open ? { title, className, children } : last.current
+  return <dialog ref={ref} aria-labelledby={titleId} className={`dialog ${content.className}`} inert={!open}
     onCancel={(event) => { event.preventDefault(); onClose() }}
     onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <div className="dialog-content">
       <div className="dialog-heading">
-        <h2 id={titleId}>{title}</h2>
+        <h2 id={titleId}>{content.title}</h2>
         <button type="button" className="icon-button" aria-label="Закрыть" onClick={onClose}><X size={20} /></button>
       </div>
-      {children}
+      {content.children}
     </div>
   </dialog>
 }

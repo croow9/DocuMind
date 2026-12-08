@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { answer, api, ApiError, errorText, scopeForMessage, searchScope } from './api'
-import type { Conversation, Detail, Document, Message, OwnProfile, Profile, Scope, Session, TurnAction } from './api'
+import type { Conversation, Detail, Document, FeedbackValue, Message, OwnProfile, Profile, Scope, Session, TurnAction } from './api'
 import { demoAnswer, demoDocuments } from './demo'
 import { readDemoChats, saveDemoChats } from './demoStorage'
 
@@ -35,7 +35,7 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
   const [scope, setScope] = useState<Scope>(documentScope)
   const [error, setError] = useState('')
   const [resourceError, setResourceError] = useState('')
-  const [loadingResources, setLoadingResources] = useState(Boolean(token))
+  const [loadingResources, setLoadingResources] = useState(true)
   const [loadingConversation, setLoadingConversation] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const [streaming, setStreaming] = useState(false)
@@ -63,18 +63,21 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
   }, [storedDemo, token])
 
   const refresh = useCallback(async () => {
-    if (!token) return
     const request = ++resources.current
     setLoadingResources(true)
     try {
-      const [nextHistory, nextDocuments, nextProfiles, nextOwn] = await Promise.all([
-        api.conversations(token), api.documents(token), api.profiles(token), api.ownProfiles(token),
+      const [nextProfiles, personal] = await Promise.all([
+        api.profiles(),
+        token ? Promise.all([api.conversations(token), api.documents(token), api.ownProfiles(token)]) : undefined,
       ])
       if (request !== resources.current) return
-      setHistory(nextHistory)
-      setDocuments(nextDocuments)
       setProfiles(nextProfiles)
-      setOwnProfiles(nextOwn)
+      if (personal) {
+        const [nextHistory, nextDocuments, nextOwn] = personal
+        setHistory(nextHistory)
+        setDocuments(nextDocuments)
+        setOwnProfiles(nextOwn)
+      }
       setResourceError('')
     } catch (reason) {
       if (request !== resources.current) return
@@ -298,10 +301,18 @@ export function useWorkspace(session: Session | null, onExpired: () => void) {
     }
   }
 
+  async function setFeedback(messageId: string, selected: FeedbackValue | null) {
+    if (!token || !active) return
+    try {
+      const { feedback } = await api.setFeedback(token, active.id, messageId, selected)
+      setMessages((items) => items.map((item) => item.id === messageId ? { ...item, feedback } : item))
+    } catch (reason) { report(reason) }
+  }
+
   return {
     active, documents, error, resourceError, loadingResources, history, profiles, ownProfiles,
     demoDetails: [...demoConversations.current.values()],
     loadingConversation, unavailable, messages, scope, stage, steps, streaming, newConversation, openConversation, refresh, updateConversation,
-    report, send, stop, setError, setScope, setDocuments, setHistory, setOwnProfiles,
+    report, send, stop, setError, setScope, setDocuments, setHistory, setOwnProfiles, setFeedback,
   }
 }

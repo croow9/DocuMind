@@ -1,10 +1,14 @@
 import {
-  BookOpen, Check, ChevronRight, CircleAlert, Clock3, Ellipsis, ExternalLink, FileText, Files, Globe2, Library,
-  LogIn, MessageSquare, PanelRightClose, Pencil, Pin, PinOff, Plus, Quote, Search, Trash2, Upload,
+  BookOpen, BrainCircuit, ChartNoAxesCombined, Check, ChevronRight, CircleAlert, Clock3, CloudSun, Container,
+  Database, ExternalLink, FileCode, FileText, Files, Globe2, GraduationCap, Landmark, Library, LoaderCircle,
+  LogIn, Map as MapIcon, MessageSquare, Palette, PanelRightClose, PanelsTopLeft, Pencil, Pin, Plus, Quote,
+  Rocket, Search, Terminal, Trash2, Upload, Workflow,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Conversation, Document, OwnProfile, Profile, Session, Source } from './api'
 import { citationHighlight, HighlightedText } from './citationText'
+import { afterTransitions } from './transitions'
+import { HistoryMenu } from './HistoryMenu'
 
 export type Page = 'chat' | 'library' | 'profiles' | 'account'
 export type Panel = 'documents' | 'sources'
@@ -24,10 +28,14 @@ export function Sidebar({ page, history, activeId, activeLabel, session, display
   onSearch: () => void; onPin: (item: Conversation) => void; onRename: (item: Conversation) => void
 }) {
   const accountName = session ? displayName || session.email : 'Демо-библиотека'
-  const [menu, setMenu] = useState<string | null>(null)
+  const historyArea = useRef<HTMLDivElement>(null)
+  function closeHistoryMenu() {
+    historyArea.current?.querySelector<HTMLElement>('.history-row-menu:popover-open')?.hidePopover()
+  }
+  useLayoutEffect(() => { if (compact) closeHistoryMenu() }, [compact])
   const personalHistory = session ? history : history.filter((item) => !item.id.startsWith('example-'))
   const examples = session ? [] : history.filter((item) => item.id.startsWith('example-'))
-  const rows = (items: Conversation[]) => <ul onKeyDown={(event) => { if (event.key === 'Escape') setMenu(null) }}>
+  const rows = (items: Conversation[]) => <ul>
     {items.map((item) => <li key={item.id} className={page === 'chat' && activeId === item.id ? 'selected' : ''}>
       <div className="history-row">
         <button type="button" className="history-open" title={item.title} onClick={() => onOpen(item)}
@@ -36,43 +44,41 @@ export function Sidebar({ page, history, activeId, activeLabel, session, display
             : <MessageSquare size={15} strokeWidth={1.7} aria-hidden />}
           <span>{item.id === activeId ? activeLabel ?? item.title : item.title}</span>
         </button>
-        {!item.id.startsWith('example-') && <button type="button" className="history-delete" aria-label={`Действия с диалогом «${item.title}»`}
-          aria-expanded={menu === item.id} onClick={() => setMenu(menu === item.id ? null : item.id)}><Ellipsis size={17} /></button>}
+        {!item.id.startsWith('example-') && <HistoryMenu item={item} onPin={() => onPin(item)}
+          onRename={() => onRename(item)} onDelete={session ? () => onDelete(item) : undefined} />}
       </div>
-      {menu === item.id && <div className="history-row-menu">
-        <button type="button" onClick={() => { setMenu(null); onPin(item) }}>
-          {item.pinned ? <PinOff size={15} /> : <Pin size={15} />}{item.pinned ? 'Открепить' : 'Закрепить'}
-        </button>
-        <button type="button" onClick={() => { setMenu(null); onRename(item) }}><Pencil size={15} />Переименовать</button>
-        {session && <button type="button" onClick={() => { setMenu(null); onDelete(item) }}><Trash2 size={15} />Удалить</button>}
-      </div>}
     </li>)}
   </ul>
   return <div className={`sidebar-content${compact ? ' sidebar-compact' : ''}`}>
     <button className="brand" type="button" onClick={onNew} aria-label="DocuMind, новый диалог">
       <img src="/mark.svg" alt="" width="38" height="38" />
-      <span className="wordmark">DocuMind</span>
+      <span className="wordmark" aria-hidden="true">DocuMind</span>
     </button>
     <button type="button" className="button new-chat" title={compact ? 'Новый диалог' : undefined}
       aria-label={compact ? 'Новый диалог' : undefined} onClick={onNew}>
-      <Plus size={19} /><span className="sidebar-label">Новый диалог</span>
+      <Plus size={19} /><span className="sidebar-label" aria-hidden={compact}>Новый диалог</span>
     </button>
-    <nav className="main-nav" aria-label="Рабочее пространство">
+    <nav className="main-nav" data-page={page} aria-label="Рабочее пространство">
       {navigation.map(({ id, label, icon: Icon }) =>
         <button type="button" className={page === id ? 'selected' : ''} key={id}
           aria-current={page === id ? 'page' : undefined} title={compact ? label : undefined}
           aria-label={compact ? label : undefined} onClick={() => onPage(id)}>
-          <Icon size={18} strokeWidth={1.7} /><span className="sidebar-label">{label}</span>
+          <Icon size={18} strokeWidth={1.7} /><span className="sidebar-label" aria-hidden={compact}>{label}</span>
         </button>)}
     </nav>
-    <div className="history">
-      <div className="history-heading"><h2>{session ? 'История' : 'История демо'}</h2>
+    <div className="history" ref={historyArea} onScroll={() => {
+      if (!CSS.supports('position-area', 'bottom span-left')) closeHistoryMenu()
+    }}>
+      <div className="history-heading">
         <button className="icon-button" type="button" title="Поиск по диалогам" aria-label="Поиск по диалогам"
           onClick={onSearch}><Search size={16} /></button>
+        <h2 aria-hidden={compact}>{session ? 'История' : 'История демо'}</h2>
       </div>
-      {personalHistory.length ? rows(personalHistory)
-        : <p>{loading ? 'Загружаю историю…' : session ? 'Здесь появятся ваши диалоги.' : 'Ваши диалоги в этой вкладке.'}</p>}
-      {!session && <div className="history-examples"><h2>Примеры диалогов</h2>{rows(examples)}</div>}
+      <div className="history-entries" inert={compact}>
+        {personalHistory.length ? rows(personalHistory)
+          : <p>{loading ? 'Загружаю историю…' : session ? 'Здесь появятся ваши диалоги.' : 'Ваши диалоги в этой вкладке.'}</p>}
+        {!session && <div className="history-examples"><h2>Примеры диалогов</h2>{rows(examples)}</div>}
+      </div>
     </div>
     <div className="sidebar-footer">
       <button type="button" className={`account${page === 'account' ? ' selected' : ''}`} onClick={onAccount}
@@ -80,7 +86,7 @@ export function Sidebar({ page, history, activeId, activeLabel, session, display
         aria-label={compact ? (session ? 'Профиль' : 'Войти в аккаунт') : undefined}
         title={compact ? (session ? 'Профиль' : 'Войти в аккаунт') : accountName}>
         <span className="avatar" aria-hidden>{session ? accountName.charAt(0).toUpperCase() : <BookOpen size={17} />}</span>
-        <span className="account-copy">
+        <span className="account-copy" aria-hidden={compact}>
           <strong>{accountName}</strong>
           <small>{session ? 'Профиль' : 'Войти со своими файлами'}</small>
         </span>
@@ -97,8 +103,9 @@ function DocumentRow({ item, compact = false, onDelete, onOpen }: {
   item: Document; compact?: boolean; onDelete?: () => void; onOpen?: () => void
 }) {
   const extension = format(item)
+  const FileIcon = ['MD', 'MARKDOWN'].includes(extension) ? FileCode : extension === 'URL' ? Globe2 : FileText
   return <li className={`document-row ${compact ? 'compact' : ''}`}>
-    <span className={`file-icon format-${extension.toLowerCase()}`}><FileText size={19} strokeWidth={1.75} /></span>
+    <span className={`file-icon format-${extension.toLowerCase()}`}><FileIcon size={19} strokeWidth={1.75} aria-hidden /></span>
     <div className="file-name">
       {onOpen ? <button className="document-open" type="button" onClick={onOpen} aria-label={`Открыть документ «${item.title}»`}>
         <strong title={item.title}>{item.title}</strong>
@@ -107,7 +114,9 @@ function DocumentRow({ item, compact = false, onDelete, onOpen }: {
       {item.error && <p className="file-error">{item.error}</p>}
     </div>
     <span className={`doc-status ${item.status}`} title={statusText[item.status]}>
-      {item.status === 'ready' ? <Check size={14} /> : item.status === 'failed' ? <CircleAlert size={14} /> : <Clock3 size={14} />}
+      {item.status === 'ready' ? <Check className="document-check" size={14} aria-hidden />
+        : item.status === 'failed' ? <CircleAlert size={14} aria-hidden />
+          : item.status === 'processing' ? <LoaderCircle className="spin" size={14} aria-hidden /> : <Clock3 size={14} aria-hidden />}
       {compact ? <span className="sr-only">{statusText[item.status]}</span> : statusText[item.status]}
     </span>
     {onDelete && <button className="icon-button delete-button" type="button"
@@ -128,18 +137,15 @@ function SourceCard({ source, current, focusVersion, excerpt, onFocus, onOpen, d
   useEffect(() => {
     if (!current) return
     const node = article.current
+    if (!node) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const behavior = reduced ? 'instant' : 'smooth'
-    node?.focus({ preventScroll: true })
-    node?.scrollIntoView({ behavior, block: 'nearest' })
-    // The inline citation sheet and the desktop panel both settle their height
-    // after the first frame. Repeat once so the highlighted source is visible
-    // instead of being pushed under the composer by the entrance motion.
-    if (reduced) return
-    const timer = window.setTimeout(() => {
-      node?.scrollIntoView({ behavior, block: 'nearest' })
-    }, 240)
-    return () => window.clearTimeout(timer)
+    node.focus({ preventScroll: true })
+    const reveal = () => node.querySelector('.source-heading')?.scrollIntoView({
+      behavior: reduced ? 'instant' : 'smooth', block: 'nearest',
+    })
+    const inline = node.closest('.inline-sources-slot')
+    if (inline) return afterTransitions(inline, reveal)
+    reveal()
   }, [current, focusVersion])
 
   return <article ref={article} className={`source-card ${current ? 'source-current' : ''}`} tabIndex={-1}
@@ -203,8 +209,7 @@ export function Materials({ tab, onTab, documents, loading, onLibrary, onUpload,
         <Quote size={16} />Цитаты <span>{sources.length}</span>
       </button>
     </div>}
-    <div className="panel-view" key={tab === 'sources' && hasCitations ? 'sources' : 'documents'}
-      data-direction={tab === 'sources' && hasCitations ? 'right' : 'left'}>
+    <div className="panel-view" key={tab === 'sources' && hasCitations ? 'sources' : 'documents'}>
       {tab === 'documents' || !hasCitations ? <>
         {documents.length > 0 ? <>
           <ul className="doc-list">{documents.slice(0, 5).map((item) => <DocumentRow key={item.id} item={item} compact
@@ -240,8 +245,10 @@ export function LibraryPage({ documents, demo, uploading, loading, onUpload, onF
         setDragging(false)
         if (!uploading) onFiles(Array.from(event.dataTransfer.files))
       }}>
-      <Upload size={22} />
-      <strong>Перетащите файлы сюда или выберите их</strong>
+      <span className="upload-stack" aria-hidden="true"><i /><i /><span>
+        {uploading ? <LoaderCircle size={21} className="spin" /> : <Upload size={21} />}
+      </span></span>
+      <strong>{uploading ? 'Загружаю документы…' : dragging ? 'Отпустите файлы здесь' : 'Перетащите файлы сюда или выберите их'}</strong>
       <span>PDF, Markdown или TXT</span>
     </button>}
     {documents.length > 0 && <label className="field library-search">
@@ -255,11 +262,21 @@ export function LibraryPage({ documents, demo, uploading, loading, onUpload, onF
   </section>
 }
 
-export function ProfilesPage({ presets, own, demo, onNew, onEdit, onDelete, onUse }: {
-  presets: Profile[]; own: OwnProfile[]; demo: boolean
+const profileIcons = new Map([
+  ['backend', Terminal], ['analyst', Workflow], ['frontend', PanelsTopLeft], ['devops', Container],
+  ['data_engineering', Database], ['machine_learning', BrainCircuit], ['data_visualization', ChartNoAxesCombined],
+  ['design_accessibility', Palette], ['economics_statistics', ChartNoAxesCombined], ['climate_environment', CloudSun],
+  ['space', Rocket], ['history_culture', Landmark], ['education', GraduationCap], ['maps', MapIcon],
+])
+
+export function ProfilesPage({ presets, own, demo, loading, onNew, onEdit, onDelete, onUse }: {
+  presets: Profile[]; own: OwnProfile[]; demo: boolean; loading: boolean
   onNew: () => void; onEdit: (item: OwnProfile) => void; onDelete: (item: OwnProfile) => void
   onUse: (id: string, personal: boolean) => void
 }) {
+  const [query, setQuery] = useState('')
+  const term = query.trim().toLocaleLowerCase()
+  const visible = presets.filter(({ title, description }) => `${title} ${description}`.toLocaleLowerCase().includes(term))
   return <section className="management">
     <header className="management-head"><div><h1>Сайты для поиска</h1>
       <p>Выберите, на каких сайтах искать ответы.</p></div>
@@ -276,11 +293,21 @@ export function ProfilesPage({ presets, own, demo, onNew, onEdit, onDelete, onUs
         <button className="icon-button delete-button" type="button" onClick={() => onDelete(item)} aria-label={`Удалить «${item.title}»`}><Trash2 size={17} /></button>
       </li>)}
     </ul>
-    {!!presets.length && <><h2>Готовые профили</h2><ul className="profile-list">
-      {presets.map((item) => <li key={item.name}><button className="profile-open" type="button" onClick={() => onUse(item.name, false)}>
-        <span className="file-icon"><Globe2 size={18} /></span>
-        <span><strong>{item.title}</strong><small>{item.description}</small></span><ChevronRight size={17} />
-      </button></li>)}
-    </ul></>}
+    <h2>Готовые профили</h2>
+    {presets.length > 0 && <label className="field profile-search">
+      <span className="sr-only">Найти профиль</span>
+      <input type="search" value={query} placeholder="Найти по теме или источнику"
+        onChange={(event) => setQuery(event.target.value)} />
+    </label>}
+    {visible.length > 0 ? <ul className="profile-list">
+      {visible.map((item) => {
+        const Icon = profileIcons.get(item.name) ?? Globe2
+        return <li key={item.name}><button className="profile-open" type="button" onClick={() => onUse(item.name, false)}>
+          <span className="file-icon"><Icon size={18} aria-hidden /></span>
+          <span><strong>{item.title}</strong><small>{item.description}</small></span><ChevronRight size={17} aria-hidden />
+        </button></li>
+      })}
+    </ul> : loading ? <p className="management-empty" role="status">Загружаю профили…</p>
+      : term && <p className="management-empty" role="status">Профили не найдены.</p>}
   </section>
 }

@@ -1,4 +1,4 @@
-import { BookOpen, Quote } from 'lucide-react'
+import { BookOpen, Quote, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import Markdown from 'react-markdown'
@@ -6,8 +6,9 @@ import remarkGfm from 'remark-gfm'
 import type { Root, PhrasingContent } from 'mdast'
 import { CopyButton } from './CopyButton'
 import { ExportMenu } from './ExportMenu'
-import type { Message } from './api'
+import type { FeedbackValue, Message } from './api'
 import { answerMarkdown } from './transcriptExport'
+import { afterTransitions } from './transitions'
 
 const codeLabels: Record<string, string> = {
   bash: 'Bash', javascript: 'JavaScript', js: 'JavaScript', json: 'JSON', html: 'HTML',
@@ -70,23 +71,25 @@ function Progress({ stage, steps }: { stage: string; steps: string[] }) {
 }
 
 function InlineSourcesSlot({ children }: { children?: ReactNode }) {
-  const [visible, setVisible] = useState(Boolean(children))
-  const last = useRef<ReactNode>(children)
-  if (children) last.current = children
-  useEffect(() => {
-    if (children) { setVisible(true); return }
-    if (!visible) return
-    const timer = window.setTimeout(() => setVisible(false), 190)
-    return () => window.clearTimeout(timer)
-  }, [children, visible])
-  if (!visible || !last.current) return null
-  return <div className={`inline-sources-slot${children ? ' is-open' : ' is-closing'}`}
-    inert={children ? undefined : true}>
-    {last.current}
+  const [retained, setRetained] = useState(false)
+  const slot = useRef<HTMLDivElement>(null)
+  const last = useRef<ReactNode>(null)
+  useLayoutEffect(() => { if (children) last.current = children }, [children])
+  const open = Boolean(children)
+  useLayoutEffect(() => {
+    if (open) setRetained(true)
+    else if (slot.current) return afterTransitions(slot.current, () => {
+      last.current = null
+      setRetained(false)
+    })
+  }, [open])
+  if (!open && !retained) return null
+  return <div ref={slot} className="inline-sources-slot" data-open={open} inert={!open}>
+    <div className="inline-sources-body">{children ?? last.current}</div>
   </div>
 }
 
-export default function Answer({ message, stage, steps, selectedCitation, sourcesOpen, inlineSources, onCitation, onSources, onCopyError, onExportError, onDraft, onSearchAll, onFirstText, permalink, linked }: {
+export default function Answer({ message, stage, steps, selectedCitation, sourcesOpen, inlineSources, onCitation, onSources, onCopyError, onExportError, onDraft, onFeedback, onSearchAll, onFirstText, permalink, linked }: {
   message: Message
   stage: string
   steps: string[]
@@ -100,9 +103,17 @@ export default function Answer({ message, stage, steps, selectedCitation, source
   onCopyError: () => void
   onExportError: () => void
   onDraft: (trigger: HTMLElement | null) => void
+  onFeedback?: (value: FeedbackValue | null) => Promise<void>
   onFirstText: (element: HTMLElement) => void
   onSearchAll?: () => void
 }) {
+  const [savingFeedback, setSavingFeedback] = useState(false)
+  async function rate(value: FeedbackValue) {
+    if (!onFeedback || savingFeedback) return
+    setSavingFeedback(true)
+    try { await onFeedback(message.feedback === value ? null : value) }
+    finally { setSavingFeedback(false) }
+  }
   const numbers = new Set(message.citations.map((source) => source.number))
   const article = useRef<HTMLElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -167,6 +178,16 @@ export default function Answer({ message, stage, steps, selectedCitation, source
             </button>
           )}
           <CopyButton value={message.content} label="Копировать" onError={onCopyError} />
+          {onFeedback && <div className="answer-feedback" role="group" aria-label="Оценка ответа" aria-busy={savingFeedback}>
+            <button type="button" className="button subtle" title="Ответ помог" aria-label="Ответ помог"
+              aria-pressed={message.feedback === 'up'} aria-disabled={savingFeedback} onClick={() => void rate('up')}>
+              <ThumbsUp size={16} aria-hidden />
+            </button>
+            <button type="button" className="button subtle" title="Ответ не помог" aria-label="Ответ не помог"
+              aria-pressed={message.feedback === 'down'} aria-disabled={savingFeedback} onClick={() => void rate('down')}>
+              <ThumbsDown size={16} aria-hidden />
+            </button>
+          </div>}
           <ExportMenu title="Ответ DocuMind" markdown={answerMarkdown(message)} label="Ещё" onError={onExportError} onDraft={onDraft}
             permalink={permalink ? { url: permalink, label: 'Копировать ссылку на ответ', onError: onCopyError } : undefined} />
         </div>
