@@ -88,6 +88,9 @@ INDEX_DLQ = Counter(
 )
 
 _HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+INTERNAL_HTTP_PATHS = frozenset(
+    {"/", "/metrics", "/metrics/", "/metrics/usage", "/metrics/usage/"}
+)
 
 
 class ChatObservation:
@@ -118,7 +121,7 @@ class HttpMetricsMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"] in {"/", "/metrics", "/metrics/"}:
+        if scope["type"] != "http" or scope["path"] in INTERNAL_HTTP_PATHS:
             await self.app(scope, receive, send)
             return
 

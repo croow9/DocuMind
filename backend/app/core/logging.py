@@ -14,6 +14,8 @@ from structlog.stdlib import (
 )
 from structlog.typing import EventDict
 
+from app.core.metrics import INTERNAL_HTTP_PATHS
+
 logger = logging.getLogger(__name__)
 
 
@@ -83,7 +85,7 @@ class RequestLoggingMiddleware:
                 raise
             finally:
                 # Keep health check and scrape traffic out of the access log.
-                if scope["path"] not in {"/", "/metrics", "/metrics/"} or error_type:
+                if scope["path"] not in INTERNAL_HTTP_PATHS or error_type:
                     logger.log(
                         logging.ERROR if error_type else logging.INFO,
                         "http_request",

@@ -4,5 +4,7 @@ from .citation import CitationORM as CitationORM
 from .conversation import ConversationORM as ConversationORM
 from .document import DocumentORM as DocumentORM
 from .message import MessageORM as MessageORM
+from .site_usage import SiteCounterORM as SiteCounterORM
+from .site_usage import SiteVisitorORM as SiteVisitorORM
 from .user import UserORM as UserORM
 from .user_web_profile import UserWebProfileORM as UserWebProfileORM

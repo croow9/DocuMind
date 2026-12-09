@@ -9,6 +9,8 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.conversations import router as conversations_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.my_web_profiles import router as my_web_profiles_router
+from app.api.v1.site_usage import router as site_usage_router
+from app.api.v1.site_usage import usage_metrics
 from app.api.v1.web_profiles import router as web_profiles_router
 from app.core.body_limit import MULTIPART_OVERHEAD_BYTES, BodySizeLimitMiddleware
 from app.core.cache import build_cache
@@ -75,6 +77,10 @@ app.include_router(documents_router, prefix="/api/v1")
 app.include_router(conversations_router, prefix="/api/v1")
 app.include_router(web_profiles_router, prefix="/api/v1")
 app.include_router(my_web_profiles_router, prefix="/api/v1")
+app.include_router(site_usage_router, prefix="/api/v1")
+app.add_api_route(
+    "/metrics/usage", usage_metrics, methods=["GET"], include_in_schema=False
+)
 
 
 @app.get("/")

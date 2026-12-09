@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CitationORM, ConversationORM, MessageORM
 from app.models.message import FeedbackValue, MessageRole
+from app.repositories.site_usage_repo import SiteUsageRepository
 
 
 class MessageRepository:
@@ -21,6 +22,8 @@ class MessageRepository:
         self.session.add(message)
         # flush выдаёт сообщению id, он нужен для цитат
         await self.session.flush()
+        if role is MessageRole.USER:
+            await SiteUsageRepository(self.session).increment_questions()
         return message
 
     async def add_citations(self, citations: Sequence[CitationORM]) -> None:

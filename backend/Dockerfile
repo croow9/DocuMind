@@ -15,6 +15,8 @@ COPY --from=builder /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 
 COPY app ./app
+COPY alembic ./alembic
+COPY alembic.ini .
 
 RUN useradd --create-home appuser \
     && mkdir -p /app/data \

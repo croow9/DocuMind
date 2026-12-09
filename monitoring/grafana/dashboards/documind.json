@@ -13,6 +13,216 @@
   },
   "panels": [
     {
+      "id": 12,
+      "title": "Посетители всего",
+      "description": "Число браузеров с сохранённым случайным идентификатором с начала сбора.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "documind-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 5,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "documind_site_visitors",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Посетители сегодня",
+      "description": "Уникальные браузеры за текущий день по UTC.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "documind-prometheus"
+      },
+      "gridPos": {
+        "x": 5,
+        "y": 0,
+        "w": 5,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "documind_site_visitors_today",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Зарегистрированные аккаунты",
+      "description": "Число аккаунтов, которые сейчас есть в базе.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "documind-prometheus"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 0,
+        "w": 5,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "documind_site_accounts",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "title": "Отправлено вопросов",
+      "description": "Новые вопросы в аккаунтах. Вариант после редактирования считается отдельно. Повтор ответа и демо не учитываются.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "documind-prometheus"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 0,
+        "w": 5,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "documind_site_questions_total",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "title": "HTTP-запросы за период",
+      "description": "Оценка числа HTTP-запросов к API за выбранный период. Сбор метрик и учёт посещений исключены.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "documind-prometheus"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "round(sum(increase(documind_http_requests_total{route!=\"/analytics/visits\"}[$__range])))",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
       "id": 1,
       "title": "Доступность API и воркера",
       "description": "Prometheus может прочитать метрики цели.",
@@ -23,7 +233,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 5,
         "w": 8,
         "h": 4
       },
@@ -78,7 +288,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 0,
+        "y": 5,
         "w": 16,
         "h": 4
       },
@@ -123,7 +333,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 9,
         "w": 8,
         "h": 7
       },
@@ -161,7 +371,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 4,
+        "y": 9,
         "w": 8,
         "h": 7
       },
@@ -206,7 +416,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 4,
+        "y": 9,
         "w": 8,
         "h": 7
       },
@@ -244,7 +454,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 11,
+        "y": 16,
         "w": 12,
         "h": 8
       },
@@ -282,7 +492,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 11,
+        "y": 16,
         "w": 12,
         "h": 8
       },
@@ -320,7 +530,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 19,
+        "y": 24,
         "w": 12,
         "h": 7
       },
@@ -358,7 +568,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 19,
+        "y": 24,
         "w": 12,
         "h": 7
       },
@@ -396,7 +606,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 31,
         "w": 12,
         "h": 7
       },
@@ -434,7 +644,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 26,
+        "y": 31,
         "w": 12,
         "h": 7
       },

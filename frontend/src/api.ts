@@ -120,6 +120,12 @@ async function all<T>(path: string, token: string, options?: { query?: string; s
 }
 
 export const api = {
+  recordSiteVisit: (visitorId: string) => request('/analytics/visits', undefined, {
+    ...payload({ visitor_id: visitorId }),
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    keepalive: true,
+  }),
   async signIn(email: string, password: string, signal?: AbortSignal): Promise<Session> {
     const { access_token } = await json<{ access_token: string }>('/auth/login', undefined, {
       method: 'POST',

@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from prometheus_client.parser import text_string_to_metric_families
 
 pytestmark = pytest.mark.docker
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -113,6 +114,7 @@ def wait_for_document(client: httpx.Client, url: str, headers: dict[str, str]) -
 
 
 def test_upload_index_and_cite_document(live_app: httpx.Client, tmp_path: Path) -> None:
+    initial_questions = usage_counts(live_app)["documind_site_questions_total"]
     owner = register_and_login(live_app)
     outsider = register_and_login(live_app)
     phrase = "При ответе HTTP 429 используйте заголовок Retry-After."
@@ -229,3 +231,42 @@ def test_upload_index_and_cite_document(live_app: httpx.Client, tmp_path: Path) 
     assert queued["document_id"] == finished["document_id"] == document_id
     assert queued["event_id"] == finished["event_id"]
     assert finished["outcome"] == "ready"
+
+    before_delete = usage_counts(live_app)
+    assert before_delete["documind_site_questions_total"] == initial_questions + 1
+    assert live_app.delete(conversation_url, headers=owner).status_code == 204
+    assert usage_counts(live_app) == before_delete
+
+
+def usage_counts(client: httpx.Client) -> dict[str, int]:
+    response = client.get("/metrics/usage")
+    response.raise_for_status()
+    return {
+        sample.name: int(sample.value)
+        for family in text_string_to_metric_families(response.text)
+        for sample in family.samples
+    }
+
+
+def test_site_metrics_deduplicate_browser_visits(live_app: httpx.Client) -> None:
+    before = usage_counts(live_app)
+    first, second = uuid4(), uuid4()
+    for visitor_id in (first, first, second):
+        response = live_app.post(
+            "/api/v1/analytics/visits", json={"visitor_id": str(visitor_id)}
+        )
+        assert response.status_code == 204, response.text
+
+    register_and_login(live_app)
+    after = usage_counts(live_app)
+    assert after["documind_site_visitors"] == before["documind_site_visitors"] + 2
+    assert (
+        after["documind_site_visitors_today"]
+        == before["documind_site_visitors_today"] + 2
+    )
+    assert after["documind_site_accounts"] == before["documind_site_accounts"] + 1
+    assert (
+        after["documind_site_questions_total"]
+        == before["documind_site_questions_total"]
+    )
+    assert str(first) not in live_app.get("/metrics/usage").text
